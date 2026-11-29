@@ -37,6 +37,7 @@ An ADR records one structural decision: the context, what was decided, and what 
 | [0031](./0031-full-rename-to-skeudenn.md) | Full rename to Skeudenn, without migration | Accepted |
 | [0032](./0032-author-search-links.md) | Author search links: the renderer names a site and a name, the main process builds the URL | Accepted |
 | [0033](./0033-convert-scanned-pdf-to-cbz.md) | Converting a scanned PDF book to CBZ by copying its images | Accepted |
+| [0034](./0034-keep-pdf-when-converting-to-cbz.md) | Keeping the PDF when converting it to CBZ: the CBZ becomes a second book | Accepted |
 
 These first four ADRs were written after the fact, from the code and its comments, then checked by the maintainer.
 
