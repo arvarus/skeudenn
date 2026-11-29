@@ -158,6 +158,23 @@ describe('parseExport', () => {
     expect(otherSettings.getAll()).toMatchObject({ readingMode: 'book', bookCoverAlone: false });
   });
 
+  it('exports and imports the choice to keep the PDF of a conversion', () => {
+    const db = createDatabase();
+    const settingsRepo = new SettingsRepository(db);
+    settingsRepo.set('keepPdfWhenConverting', true);
+    const raw = JSON.stringify(buildExport(new LibraryRepository(db), settingsRepo, new ReadingListRepository(db)));
+
+    const other = createDatabase();
+    const otherSettings = new SettingsRepository(other);
+    expect(otherSettings.getAll().keepPdfWhenConverting).toBe(false);
+    applyImport(other, new LibraryRepository(other), otherSettings, new ReadingListRepository(other), parseExport(raw));
+    expect(otherSettings.getAll().keepPdfWhenConverting).toBe(true);
+
+    // A value of the wrong type is ignored, the default stands.
+    const wrong = parseExport(JSON.stringify({ version: 1, library: [], settings: { keepPdfWhenConverting: 'yes' } }));
+    expect(wrong.settings.keepPdfWhenConverting).toBe(false);
+  });
+
   it('ignores unknown settings keys and values of the wrong type', () => {
     const parsed = parseExport(
       JSON.stringify({

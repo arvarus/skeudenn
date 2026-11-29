@@ -354,8 +354,9 @@ export type AnalyzePdfResult =
   | { status: 'error'; message: string };
 
 /**
- * Result of `library.convertPdf()`: the book now is a CBZ of `pageCount` pages. `cancelled` when `library.cancelRun()`
- * stopped it: the PDF and its book are as they were. `error` carries a translated message and means the same.
+ * Result of `library.convertPdf()`: the CBZ of `pageCount` pages was written, and is the book (or, when the PDF
+ * was kept, a second book beside it). `cancelled` when `library.cancelRun()` stopped it: the PDF and its book are
+ * as they were. `error` carries a translated message and means the same.
  */
 export type ConvertPdfResult =
   | { status: 'ok'; pageCount: number }

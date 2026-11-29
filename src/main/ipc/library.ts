@@ -353,7 +353,12 @@ export function registerLibraryIpc({
 
   handle(LIBRARY_CHANNELS.analyzePdf, args(idArg), (event, id) => pdfConverter.analyze(id, scanProgressTo(event)));
 
-  handle(LIBRARY_CHANNELS.convertPdf, args(idArg), (event, id) => pdfConverter.convert(id, scanProgressTo(event)));
+  handle(LIBRARY_CHANNELS.convertPdf, args(idArg, booleanArg), async (event, id, keepPdf) => {
+    const result = await pdfConverter.convert(id, keepPdf, scanProgressTo(event));
+    // With the PDF kept the CBZ is a new book, whose page size is still to be measured.
+    if (keepPdf && result.status === 'ok') void imageScanner.kick();
+    return result;
+  });
 
   handle(LIBRARY_CHANNELS.emptyDeleted, args(), (event) => converter.emptyDeleted(scanProgressTo(event)));
 

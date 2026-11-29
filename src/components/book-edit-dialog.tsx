@@ -47,9 +47,12 @@ export function BookEditDialog({
   const [saving, setSaving] = useState(false);
   const [coverOpen, setCoverOpen] = useState(false);
   const [convertOpen, setConvertOpen] = useState(false);
+  // Set once a conversion kept the PDF: this book is untouched, so the window stays open (with its edits), but converting it again would only add a second CBZ.
+  const [cbzAdded, setCbzAdded] = useState(false);
   // Whether the PDF can be converted, asked of the main process (which alone knows the folders); null until it answers.
   const [pdfStatus, setPdfStatus] = useState<PdfConversionStatus | null>(null);
   const convertButton = convertButtonState(entry.path, pdfStatus);
+  const convertHint = cbzAdded ? t('pdfKept') : convertButton.hint;
   useEffect(() => {
     if (!convertButton.visible) return;
     let current = true;
@@ -121,15 +124,15 @@ export function BookEditDialog({
               type="button"
               variant="outline"
               size="sm"
-              disabled={!convertButton.enabled}
-              aria-describedby={convertButton.hint ? 'convert-pdf-hint' : undefined}
+              disabled={!convertButton.enabled || cbzAdded}
+              aria-describedby={convertHint ? 'convert-pdf-hint' : undefined}
               onClick={() => setConvertOpen(true)}
             >
               {t('convertPdf')}
             </Button>
-            {convertButton.hint && (
+            {convertHint && (
               <p id="convert-pdf-hint" className="text-xs text-muted-foreground">
-                {convertButton.hint}
+                {convertHint}
               </p>
             )}
           </div>
@@ -284,7 +287,7 @@ export function BookEditDialog({
         </Button>
       </div>
       {coverOpen && <CoverEditorDialog entry={entry} onClose={() => setCoverOpen(false)} />}
-      {convertOpen && <ConvertPdfDialog entry={entry} onClose={() => setConvertOpen(false)} onConverted={onClose} />}
+      {convertOpen && <ConvertPdfDialog entry={entry} onClose={() => setConvertOpen(false)} onConverted={(keptPdf) => (keptPdf ? setCbzAdded(true) : onClose())} />}
     </Dialog>
   );
 }

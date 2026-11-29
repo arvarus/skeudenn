@@ -2,8 +2,10 @@ import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { RunDialog, RunReport } from '@/components/run-dialog';
+import { SettingCheckbox } from '@/components/setting-checkbox';
 import { Button } from '@/components/ui/button';
 import { useRun } from '@/hooks/use-run';
+import { useSettings } from '@/hooks/use-settings';
 import { pageProgressText } from '@/lib/pdf-conversion';
 import type { LibraryEntry } from '@/shared/library';
 
@@ -14,14 +16,17 @@ type Stage =
   | { name: 'unsupported'; unsupportedPages: number; atLeast: boolean; oversized: boolean }
   | { name: 'stopped' }
   | { name: 'failed' }
-  | { name: 'report'; cancelled: boolean; pageCount: number };
+  | { name: 'report'; cancelled: boolean; pageCount: number; kept: boolean };
 
 /**
  * "Convertir en CBZ…" for a PDF book (ADR 0033), in the {@link RunDialog}. It reads the whole PDF as soon as
  * it opens (page by page, stoppable) to know whether it is a pure scan: if not, it says so and offers
  * nothing; if so, it shows the page count and a "Convertir" button, which writes the CBZ (page by page,
- * stoppable). No option: the images are copied as they are. `onConverted` is called when the window closes
- * after a conversion, since the book then is another file (the edit window it was opened from shows the old one).
+ * stoppable). The images are copied as they are; the one choice is "Keep the PDF in my library" (ADR 0034, the
+ * personal `keepPdfWhenConverting` setting): ticked, the PDF stays and the CBZ is added as a second book,
+ * otherwise the book becomes the CBZ. `onConverted` is called when the window closes after a conversion, with
+ * whether the PDF was kept: when it wasn't, the book is another file (the edit window it was opened from shows the
+ * old one); when it was, that book is untouched.
  */
 export function ConvertPdfDialog({
   entry,
@@ -30,10 +35,12 @@ export function ConvertPdfDialog({
 }: {
   entry: LibraryEntry;
   onClose: () => void;
-  onConverted: () => void;
+  onConverted: (keptPdf: boolean) => void;
 }) {
   const { t } = useTranslation(['bookEdit', 'errors', 'common']);
   const run = useRun();
+  const { settings, update } = useSettings();
+  const keepPdf = settings.keepPdfWhenConverting;
   const [stage, setStage] = useState<Stage>({ name: 'checking' });
   const [phase, setPhase] = useState<'checking' | 'converting'>('checking');
   const [error, setError] = useState<string | null>(null);
@@ -67,9 +74,9 @@ export function ConvertPdfDialog({
     setError(null);
     setPhase('converting');
     try {
-      const answer = await run.start(() => window.skeudenn.library.convertPdf(entry.id));
-      if (answer.status === 'ok') setStage({ name: 'report', cancelled: false, pageCount: answer.pageCount });
-      else if (answer.status === 'cancelled') setStage({ name: 'report', cancelled: true, pageCount: 0 });
+      const answer = await run.start(() => window.skeudenn.library.convertPdf(entry.id, keepPdf));
+      if (answer.status === 'ok') setStage({ name: 'report', cancelled: false, pageCount: answer.pageCount, kept: keepPdf });
+      else if (answer.status === 'cancelled') setStage({ name: 'report', cancelled: true, pageCount: 0, kept: keepPdf });
       else setError(answer.message);
     } catch {
       setError(t('common:run.failed'));
@@ -89,13 +96,13 @@ export function ConvertPdfDialog({
   return (
     <RunDialog
       title={t('bookEdit:pdf.title')}
-      description={t('bookEdit:pdf.description')}
+      description={t(keepPdf ? 'bookEdit:pdf.descriptionKeep' : 'bookEdit:pdf.description')}
       run={run}
       progressLabel={phase === 'checking' ? t('bookEdit:pdf.checking') : t('bookEdit:pdf.converting')}
       progressCount={(progress) => pageProgressText(progress.processed, progress.total)}
       error={error}
       onClose={() => {
-        if (converted) onConverted();
+        if (converted) onConverted(stage.kept);
         onClose();
       }}
       actions={
@@ -107,7 +114,17 @@ export function ConvertPdfDialog({
       }
     >
       {stage.name === 'checking' && <p className="text-sm text-muted-foreground">{t('bookEdit:pdf.checking')}</p>}
-      {stage.name === 'convertible' && <p className="text-sm">{t('bookEdit:pdf.convertible', { count: stage.pageCount })}</p>}
+      {stage.name === 'convertible' && (
+        <div className="flex flex-col gap-3">
+          <p className="text-sm">{t('bookEdit:pdf.convertible', { count: stage.pageCount })}</p>
+          <SettingCheckbox
+            label={t('bookEdit:pdf.keepPdf')}
+            hint={t(keepPdf ? 'bookEdit:pdf.keepHint' : 'bookEdit:pdf.replaceHint')}
+            checked={keepPdf}
+            onChange={(checked) => update('keepPdfWhenConverting', checked)}
+          />
+        </div>
+      )}
       {stage.name === 'unsupported' && (
         <div className="flex flex-col gap-1">
           <p className="text-sm">{t('errors:pdfConversion.unsupported')}</p>
@@ -123,7 +140,11 @@ export function ConvertPdfDialog({
       {stage.name === 'report' && (
         <RunReport
           cancelled={stage.cancelled}
-          summary={[stage.cancelled ? t('bookEdit:pdf.notChanged') : t('bookEdit:pdf.done', { count: stage.pageCount })]}
+          summary={
+            stage.cancelled
+              ? [t(stage.kept ? 'bookEdit:pdf.notChangedKept' : 'bookEdit:pdf.notChanged')]
+              : [t('bookEdit:pdf.done', { count: stage.pageCount }), ...(stage.kept ? [t('bookEdit:pdf.doneKept')] : [])]
+          }
         />
       )}
     </RunDialog>

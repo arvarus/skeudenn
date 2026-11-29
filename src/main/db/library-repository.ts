@@ -368,6 +368,70 @@ export class LibraryRepository {
   }
 
   /**
+   * Adds a second format of a book (a CBZ written from its PDF, ADR 0034) as a new entry, all in one
+   * transaction. The new entry gets its own id, the details of `sourceId` (title and its lock, series, volume,
+   * release date, language, credits, in order) and the file's `pageCount`, `fileCount` and `fileSize`; its page
+   * size is left unmeasured. Every user's part of the source (page, rating, tags, completion date, last
+   * opening) is copied, so each of them finds the book as they left it; the page is kept inside the new page
+   * count. The source and what is attached to it (reading-list places, reading sessions) are not touched: a
+   * book is not put twice in a list. Returns the new entry as the active user sees it, or null (nothing written)
+   * when `sourceId` is unknown or another entry already has `filePath`; a database error is thrown with
+   * nothing written.
+   */
+  addFormatOf(
+    sourceId: string,
+    filePath: string,
+    stats: { pageCount: number; fileCount: number; fileSize: number },
+  ): LibraryEntry | null {
+    return withTransaction(this.db, () => {
+      const source = this.db
+        .prepare('SELECT title, title_locked, series, volume, release_date, language FROM library WHERE id = ?')
+        .get(sourceId) as
+        | Pick<LibraryRow, 'title' | 'title_locked' | 'series' | 'volume' | 'release_date' | 'language'>
+        | undefined;
+      if (!source || this.hasPath(filePath)) return null;
+      const id = randomUUID();
+      const now = new Date().toISOString();
+      this.db
+        .prepare(
+          `INSERT INTO library
+             (id, path, title, page_count, added_at, last_opened_at, file_count, file_size,
+              title_locked, series, volume, release_date, language)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          id,
+          this.paths.encode(filePath),
+          source.title,
+          stats.pageCount,
+          now,
+          now,
+          stats.fileCount,
+          stats.fileSize,
+          source.title_locked,
+          source.series,
+          source.volume,
+          source.release_date,
+          source.language,
+        );
+      this.db
+        .prepare(
+          `INSERT INTO credits (library_id, person_id, role, position)
+           SELECT ?, person_id, role, position FROM credits WHERE library_id = ?`,
+        )
+        .run(id, sourceId);
+      this.db
+        .prepare(
+          `INSERT INTO user_books (user_id, library_id, current_page, rating, tags, finished_at, last_opened_at)
+           SELECT user_id, ?, MIN(current_page, MAX(? - 1, 0)), rating, tags, finished_at, last_opened_at
+           FROM user_books WHERE library_id = ?`,
+        )
+        .run(id, stats.pageCount, sourceId);
+      return this.get(id);
+    });
+  }
+
+  /**
    * Writes a whole entry, matching an existing one by its file path (paths are unique, ids are
    * not stable across machines) — used by the JSON import to restore a snapshot on top of the
    * current library. Unlike `touch`, this does overwrite `rating`/`tags` and the looked-up
