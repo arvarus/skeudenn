@@ -1,9 +1,10 @@
-import { PDFDocument } from 'pdf-lib';
+import { PDFDict, PDFDocument, PDFName, PDFNumber } from 'pdf-lib';
+import { deflateSync } from 'node:zlib';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { applyLanguage } from '../../shared/i18n';
-import { buildPdf, fakeJpeg, fullPageImage, realJpeg, scanPage, type TestPage } from '../test-pdf';
-import { isConvertible, scanPdfBytes, type PdfScan, type ScanContext } from './pdf-scan';
+import { buildPdf, fakeJpeg, fullPageImage, paddedJpeg, realJpeg, scanPage, type TestPage } from '../test-pdf';
+import { isConvertible, MAX_PDF_PAGES, MAX_UNSUPPORTED_PAGES, scanPdfBytes, type PdfScan, type ScanContext } from './pdf-scan';
 
 beforeAll(() => applyLanguage('fr'));
 
@@ -199,7 +200,173 @@ describe('scanPdfBytes: pages that are not scans', () => {
   });
 
   it('does not convert a PDF with no page', () => {
-    expect(isConvertible({ status: 'scanned', pageCount: 0, unsupportedPages: 0, jpegs: [], issues: [] })).toBe(false);
+    expect(isConvertible({ status: 'scanned', pageCount: 0, unsupportedPages: 0, truncated: false, oversized: false, outputLimit: 1, jpegs: [], issues: [] })).toBe(false);
+  });
+});
+
+describe('scanPdfBytes: the page tree', () => {
+  /** The root node of the page tree. */
+  const root = (document: PDFDocument) => document.catalog.lookup(PDFName.of('Pages'), PDFDict);
+  /** Makes the root list `kids` and say it has `count` pages. */
+  const kidsOf = (document: PDFDocument, kids: unknown[], count: number) => {
+    const tree = root(document);
+    tree.set(PDFName.of('Kids'), document.context.obj(kids as never));
+    tree.set(PDFName.of('Count'), PDFNumber.of(count));
+  };
+  const node = (document: PDFDocument, kids: unknown[]) =>
+    document.context.register(document.context.obj({ Type: 'Pages', Kids: kids, Count: kids.length } as never));
+
+  it('refuses a node listed many times in two levels, which pdf-lib would expand to billions of pages, at once', async () => {
+    const N = 20_000;
+    const bytes = await buildPdf([scanPage()], {
+      mutate(document) {
+        const leaf = document.getPage(0).ref;
+        const middle = node(document, new Array(N).fill(leaf));
+        kidsOf(document, new Array(N).fill(middle), N * N);
+      },
+    });
+    expect(bytes.length).toBeLessThan(500_000);
+    const started = Date.now();
+    await expect(scanPdfBytes(bytes, context())).rejects.toThrow('La structure des pages de ce PDF n’est pas fiable');
+    expect(Date.now() - started).toBeLessThan(5000);
+  });
+
+  it('refuses the same node listed twice, whatever the depth', async () => {
+    const twice = await buildPdf([scanPage(), scanPage()], {
+      mutate(document) {
+        const first = document.getPage(0).ref;
+        kidsOf(document, [first, first], 2);
+      },
+    });
+    await expect(scanPdfBytes(twice, context())).rejects.toThrow('pas fiable');
+
+    const deep = await buildPdf([scanPage()], {
+      mutate(document) {
+        const leaf = document.getPage(0).ref;
+        const bottom = node(document, [leaf, leaf]);
+        const middle = node(document, [bottom, bottom]);
+        kidsOf(document, [middle], 4);
+      },
+    });
+    await expect(scanPdfBytes(deep, context())).rejects.toThrow('pas fiable');
+  });
+
+  it('refuses a page tree that loops, and one nested absurdly deep', async () => {
+    const loop = await buildPdf([scanPage()], {
+      mutate(document) {
+        const middle = node(document, [document.catalog.get(PDFName.of('Pages'))]);
+        kidsOf(document, [middle], 1);
+      },
+    });
+    await expect(scanPdfBytes(loop, context())).rejects.toThrow('pas fiable');
+
+    const chain = await buildPdf([scanPage()], {
+      mutate(document) {
+        let inner: unknown = document.getPage(0).ref;
+        for (let i = 0; i < 60; i++) inner = node(document, [inner]);
+        kidsOf(document, [inner], 1);
+      },
+    });
+    await expect(scanPdfBytes(chain, context())).rejects.toThrow('pas fiable');
+  });
+
+  it('stops at the maximum number of pages without reading the rest', async () => {
+    const bytes = await buildPdf([scanPage()], {
+      mutate(document) {
+        const leaves = Array.from({ length: MAX_PDF_PAGES + 50 }, () =>
+          document.context.register(document.context.obj({ Type: 'Page', MediaBox: [0, 0, 10, 10] } as never)),
+        );
+        kidsOf(document, leaves, leaves.length);
+      },
+    });
+    const scanned = await scanPdfBytes(bytes, context());
+    expect(scanned).toMatchObject({ status: 'scanned', pageCount: MAX_PDF_PAGES + 1 });
+    expect(isConvertible(scanned as never)).toBe(false);
+  }, 120_000);
+
+  it('counts a page that has no /Type, as the reader does, instead of dropping it', async () => {
+    const result = await scan([scanPage(1), scanPage(2), scanPage(3)], {
+      mutate: (document) => document.getPage(1).node.delete(PDFName.of('Type')),
+    });
+    expect(result).toMatchObject({ pageCount: 3, unsupportedPages: 0 });
+    expect(result.jpegs.every((jpeg) => jpeg !== null)).toBe(true);
+  });
+
+  it('refuses a tree whose pages are not as many as its /Count says', async () => {
+    const fewer = await buildPdf([scanPage(1), scanPage(2), scanPage(3)], {
+      mutate: (document) => root(document).set(PDFName.of('Count'), PDFNumber.of(2)),
+    });
+    await expect(scanPdfBytes(fewer, context())).rejects.toThrow('pas fiable');
+    const none = await buildPdf([scanPage(1)], { mutate: (document) => root(document).delete(PDFName.of('Count')) });
+    await expect(scanPdfBytes(none, context())).rejects.toThrow('pas fiable');
+  });
+});
+
+describe('scanPdfBytes: what a copy would show differently', () => {
+  const image = (options: Parameters<typeof fakeJpeg>[0], extra?: Record<string, unknown>) =>
+    scanned((p) => (p.images = [{ data: fakeJpeg({ width: 60, height: 90, components: 3, ...options }), width: 60, height: 90, extra }]));
+
+  it('refuses a JPEG the reader would turn (Exif orientation other than 1), in either byte order', async () => {
+    expect(await issueOf(image({ exifOrientation: 6 }))).toBe('imageFormat');
+    expect(await issueOf(image({ exifOrientation: 3, exifBigEndian: true }))).toBe('imageFormat');
+    expect(await issueOf(image({ exifOrientation: 1 }))).toBeNull();
+    expect(await issueOf(image({ exifOrientation: 1, exifBigEndian: true }))).toBeNull();
+  });
+
+  it('refuses a colour JPEG with /ColorTransform 0 and no Adobe marker, but not one the marker settles', async () => {
+    expect(await issueOf(image({}, { DecodeParms: { ColorTransform: 0 } }))).toBe('imageFormat');
+    expect(await issueOf(image({}, { DecodeParms: [{ ColorTransform: 0 }] }))).toBe('imageFormat');
+    expect(await issueOf(image({ adobeTransform: 1 }, { DecodeParms: { ColorTransform: 0 } }))).toBeNull();
+    expect(await issueOf(image({}, { DecodeParms: { ColorTransform: 1 } }))).toBeNull();
+  });
+
+  it('refuses a page whose image sits in an optional content group', async () => {
+    expect(await issueOf(scanned((p) => (p.content = `/OC /MC0 BDC ${p.content} EMC`)))).toBe('optionalContent');
+    expect(await issueOf(scanned((p) => (p.content = `/Artifact BMC ${p.content} EMC`)))).toBeNull();
+  });
+});
+
+describe('scanPdfBytes: the work and the output are bounded', () => {
+  const big = paddedJpeg(fakeJpeg({ width: 60, height: 90, components: 3 }), 50_000);
+  const bigPage = (): TestPage => ({ ...scanPage(), images: [{ data: big, width: 60, height: 90 }] });
+
+  it('refuses a scan whose images, painted once per page, would make a CBZ larger than the PDF', async () => {
+    // 40 pages that paint one and the same image object, which the PDF holds once.
+    const bytes = await buildPdf(Array.from({ length: 40 }, (): TestPage => ({ content: fullPageImage() })), {
+      mutate(document) {
+        const shared = document.context.register(
+          document.context.stream(big, { Type: 'XObject', Subtype: 'Image', Width: 60, Height: 90, BitsPerComponent: 8, Filter: 'DCTDecode', ColorSpace: 'DeviceRGB' } as never),
+        );
+        for (const page of document.getPages()) page.node.Resources()!.lookup(PDFName.of('XObject'), PDFDict).set(PDFName.of('Im0'), shared);
+      },
+    });
+    const result = await scanPdfBytes(bytes, context());
+    expect(result).toMatchObject({ status: 'scanned', pageCount: 40, unsupportedPages: 0, oversized: true });
+    expect(isConvertible(result as never)).toBe(false);
+    // 40 distinct images are the size of the PDF: fine.
+    expect((await scan(Array.from({ length: 40 }, bigPage))).oversized).toBe(false);
+  });
+
+  it('stops after the first unsupported pages, quickly, when thousands of pages share one oversized stream', async () => {
+    const bomb = deflateSync(Buffer.alloc(120 * 1024 * 1024));
+    const bytes = await buildPdf(
+      Array.from({ length: 3000 }, (): TestPage => ({ content: 'q Q' })),
+      {
+        mutate(document) {
+          const stream = document.context.register(document.context.stream(bomb, { Filter: 'FlateDecode' } as never));
+          for (const page of document.getPages()) page.node.set(PDFName.Contents, stream);
+        },
+      },
+    );
+    const started = Date.now();
+    const result = await scanPdfBytes(bytes, context());
+    expect(result).toMatchObject({ status: 'scanned', pageCount: 3000, unsupportedPages: MAX_UNSUPPORTED_PAGES, truncated: true });
+    expect(Date.now() - started).toBeLessThan(10_000);
+  }, 120_000);
+
+  it('does not stop for fewer unsupported pages than the maximum', async () => {
+    const pages = [...Array.from({ length: MAX_UNSUPPORTED_PAGES - 1 }, (): TestPage => ({ content: 'q Q' })), scanPage(), scanPage()];
+    expect(await scan(pages)).toMatchObject({ pageCount: MAX_UNSUPPORTED_PAGES + 1, unsupportedPages: MAX_UNSUPPORTED_PAGES - 1, truncated: false });
   });
 });
 

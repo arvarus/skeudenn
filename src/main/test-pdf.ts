@@ -30,22 +30,41 @@ export interface FakeJpegOptions {
   precision?: number;
   /** The transform byte of an Adobe APP14 marker; none when absent. */
   adobeTransform?: number;
+  /** The Orientation tag of an Exif APP1 segment; none when absent. */
+  exifOrientation?: number;
+  /** Writes the Exif block big-endian (`MM`) instead of little-endian (`II`). */
+  exifBigEndian?: boolean;
 }
 
 /**
  * Bytes that read as a JPEG of the given coding (SOI, optional Adobe marker, frame header, a stub scan, EOI):
  * enough for the header checks, not for a decoder. For the codings the canvas doesn't write (gray, CMYK, YCCK).
  */
-export function fakeJpeg({ width = 40, height = 60, components = 1, frame = 0xc0, precision = 8, adobeTransform }: FakeJpegOptions = {}): Uint8Array {
+export function fakeJpeg({ width = 40, height = 60, components = 1, frame = 0xc0, precision = 8, adobeTransform, exifOrientation, exifBigEndian = false }: FakeJpegOptions = {}): Uint8Array {
   const bytes: number[] = [0xff, 0xd8];
   if (adobeTransform !== undefined) {
     bytes.push(0xff, 0xee, 0x00, 0x0e, 0x41, 0x64, 0x6f, 0x62, 0x65, 0x00, 0x64, 0x00, 0x00, 0x00, 0x00, adobeTransform);
+  }
+  if (exifOrientation !== undefined) {
+    const word = (n: number) => (exifBigEndian ? [n >> 8, n & 0xff] : [n & 0xff, n >> 8]);
+    const long = (n: number) => (exifBigEndian ? [0, 0, n >> 8, n & 0xff] : [n & 0xff, n >> 8, 0, 0]);
+    // Exif, then a TIFF block: header, an IFD at offset 8 with one entry (Orientation, SHORT, 1 value).
+    const tiff = [...(exifBigEndian ? [0x4d, 0x4d] : [0x49, 0x49]), ...word(42), ...long(8), ...word(1), ...word(0x0112), ...word(3), ...long(1), ...word(exifOrientation), 0, 0, 0, 0, 0, 0];
+    const segment = [0x45, 0x78, 0x69, 0x66, 0, 0, ...tiff];
+    bytes.push(0xff, 0xe1, (segment.length + 2) >> 8, (segment.length + 2) & 0xff, ...segment);
   }
   const length = 8 + components * 3;
   bytes.push(0xff, frame, length >> 8, length & 0xff, precision, height >> 8, height & 0xff, width >> 8, width & 0xff, components);
   for (let c = 0; c < components; c++) bytes.push(c + 1, 0x11, 0x00);
   bytes.push(0xff, 0xda, 0x00, 0x02, 0x12, 0x34, 0xff, 0xd9);
   return new Uint8Array(bytes);
+}
+
+/** `jpeg` followed by `extra` bytes of padding, which header checks don't see: a large file of a known header. */
+export function paddedJpeg(jpeg: Uint8Array, extra: number): Uint8Array {
+  const bytes = new Uint8Array(jpeg.length + extra);
+  bytes.set(jpeg);
+  return bytes;
 }
 
 /** An image of a test page: its stream, and what its dictionary says besides the JPEG's own size. */
@@ -94,8 +113,14 @@ export function scanPage(seed = 0, size: [number, number] = [600, 900]): TestPag
   };
 }
 
-/** Builds a PDF of the given pages and returns its bytes. `encrypted` adds an `/Encrypt` entry to the trailer. */
-export async function buildPdf(pages: TestPage[], options: { encrypted?: boolean; objectStreams?: boolean } = {}): Promise<Uint8Array> {
+/**
+ * Builds a PDF of the given pages and returns its bytes. `encrypted` adds an `/Encrypt` entry to the trailer;
+ * `mutate` changes the document (its page tree, what pages share…) just before it is saved.
+ */
+export async function buildPdf(
+  pages: TestPage[],
+  options: { encrypted?: boolean; objectStreams?: boolean; mutate?: (document: PDFDocument) => void } = {},
+): Promise<Uint8Array> {
   const doc = await PDFDocument.create({ updateMetadata: false });
   const context = doc.context;
   for (const spec of pages) {
@@ -139,6 +164,7 @@ export async function buildPdf(pages: TestPage[], options: { encrypted?: boolean
     page.node.set(PDFName.Contents, context.register(contentStream));
     for (const [key, value] of Object.entries(spec.extra ?? {})) page.node.set(PDFName.of(key), context.obj(value as never));
   }
+  options.mutate?.(doc);
   if (options.encrypted) {
     context.trailerInfo.Encrypt = context.register(context.obj({ Filter: 'Standard', V: 1, R: 2 }));
   }

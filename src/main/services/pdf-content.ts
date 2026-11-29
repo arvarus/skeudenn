@@ -43,6 +43,8 @@ export type ContentIssue =
   | 'graphicsState'
   /** A clip that is not a plain rectangle, which could hide part of the image. */
   | 'clip'
+  /** Marked content of an optional content group (`/OC … BDC`), which a viewer may hide: not followed. */
+  | 'optionalContent'
   /** More content, operators, forms or nesting than the limits allow. */
   | 'limits';
 
@@ -370,6 +372,10 @@ function run(
         return 'shading';
       case 'BI':
         return 'inlineImage';
+      case 'BDC':
+        // Whether the layer shows depends on the viewer's settings: what it holds can't be taken as painted.
+        if (operands.some((operand) => operand.type === 'name' && operand.value === 'OC')) return 'optionalContent';
+        break;
       // Building a path.
       case 're': {
         const r = numbers(4);

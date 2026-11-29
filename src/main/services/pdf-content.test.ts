@@ -55,7 +55,7 @@ describe('interpretContent', () => {
   });
 
   it('ignores a stray Q, colours, line state, marked content and comments', () => {
-    const result = interpretContent(bytes('Q 1 0 0 rg 0.5 G 2 w [3 2] 0 d /OC /MC0 BDC EMC % q Tj\n/Im0 Do'), env());
+    const result = interpretContent(bytes('Q 1 0 0 rg 0.5 G 2 w [3 2] 0 d /Span /MC0 BDC EMC % q Tj\n/Im0 Do'), env());
     expect(result.issue).toBeNull();
     expect(result.images).toHaveLength(1);
   });
@@ -81,6 +81,8 @@ describe('interpretContent', () => {
     ['BI /W 1 /H 1 ID x EI', 'inlineImage'],
     ['/Other Do', 'unreadableXObject'],
     ['/Alpha gs', 'graphicsState'],
+    ['/OC /MC0 BDC /Im0 Do EMC', 'optionalContent'],
+    ['/OC << /Type /OCG >> BDC EMC', 'optionalContent'],
   ])('refuses %s', (content, issue) => {
     expect(interpretContent(bytes(content), env()).issue).toBe(issue);
   });
@@ -90,7 +92,7 @@ describe('interpretContent', () => {
   });
 
   it('reads past strings with parentheses and escapes, hex strings, arrays and dictionaries', () => {
-    const tokens = '(a \\) f ( nested ) b) pop <48 65 6c> pop [ (x) <00> 1 ] pop /OC << /A [1 2] /B (z) >> BDC /Im0 Do';
+    const tokens = '(a \\) f ( nested ) b) pop <48 65 6c> pop [ (x) <00> 1 ] pop /Span << /A [1 2] /B (z) >> BDC /Im0 Do';
     const result = interpretContent(bytes(`3 Tr ${tokens.replaceAll('pop', 'Tj')}`), env());
     expect(result.issue).toBeNull();
     expect(result.images).toHaveLength(1);

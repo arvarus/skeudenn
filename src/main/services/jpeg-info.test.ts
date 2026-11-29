@@ -16,6 +16,7 @@ describe('readJpegInfo', () => {
       precision: 8,
       frameMarker: 0xc2,
       adobeTransform: 2,
+      exifOrientation: null,
     });
   });
 
@@ -31,6 +32,25 @@ describe('readJpegInfo', () => {
   });
 });
 
+describe('Exif orientation', () => {
+  it.each([
+    [6, false],
+    [8, true],
+    [3, false],
+  ])('reads orientation %i (big-endian: %s)', (orientation, bigEndian) => {
+    expect(readJpegInfo(fakeJpeg({ components: 3, exifOrientation: orientation, exifBigEndian: bigEndian }))?.exifOrientation).toBe(orientation);
+  });
+
+  it('is null with no Exif segment, and for an Exif block that points outside itself', () => {
+    expect(readJpegInfo(fakeJpeg({ components: 3 }))?.exifOrientation).toBeNull();
+    // The IFD offset (bytes 4 to 7 of the TIFF block, after FF E1, the length and "Exif\0\0") made absurd.
+    const lost = fakeJpeg({ components: 3, exifOrientation: 6 }).slice();
+    lost[2 + 2 + 2 + 6 + 5] = 0xff;
+    lost[2 + 2 + 2 + 6 + 6] = 0xff;
+    expect(readJpegInfo(lost)?.exifOrientation).toBeNull();
+  });
+});
+
 describe('isPlainJpeg', () => {
   const plain = (options: Parameters<typeof fakeJpeg>[0]) => isPlainJpeg(readJpegInfo(fakeJpeg(options))!);
 
@@ -39,6 +59,12 @@ describe('isPlainJpeg', () => {
     expect(plain({ components: 3, frame: 0xc2 })).toBe(true);
     expect(plain({ components: 3, adobeTransform: 1 })).toBe(true);
     expect(isPlainJpeg(readJpegInfo(realJpeg())!)).toBe(true);
+  });
+
+  it('refuses an Exif orientation other than 1', () => {
+    expect(plain({ components: 3, exifOrientation: 1 })).toBe(true);
+    expect(plain({ components: 3, exifOrientation: 6 })).toBe(false);
+    expect(plain({ components: 1, exifOrientation: 0 })).toBe(false);
   });
 
   it('refuses CMYK and YCCK, 12-bit and lossless or arithmetic coding', () => {
