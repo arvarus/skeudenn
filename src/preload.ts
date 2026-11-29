@@ -24,6 +24,7 @@ import type {
 } from './shared/data';
 import type {
   AddFileResult,
+  AnalyzePdfResult,
   ImageScanProgress,
   LibraryEntry,
   MetadataUpdate,
@@ -34,12 +35,14 @@ import type {
   CleanupAnalysisResult,
   ConvertCbrResult,
   ConvertDeflate64Result,
+  ConvertPdfResult,
   Deflate64CountResult,
   CleanFoldersResult,
   ConvertCountResult,
   EmptyDeletedResult,
   OrganizationOutcome,
   OrphanFoldersCountResult,
+  PdfConversionStatus,
   CleanupResult,
   RemoveEntryResult,
   RemoveEntriesResult,
@@ -115,7 +118,7 @@ export interface LibraryApi {
   applyCleanup(token: string, keptExtensions: string[]): Promise<CleanupResult>;
   /** Stops the step of cleaning the books in progress (`analyzeCleanup` or `applyCleanup`) before its next book; the book being read or rewritten is finished. A stopped analysis resolves with `cancelled` and leaves no plan; a stopped rewrite resolves with `cancelled: true`, the books already cleaned staying so. False when no cleanup is running. */
   cancelCleanup(): Promise<boolean>;
-  /** Stops the run over the library files in progress, whichever it is and whichever window started it: `addFolders`, `organize`, `organizeAll`, `convertCbr`, `countDeflate64`, `convertDeflate64`, `emptyDeleted`, `cleanFolders`, `removeMany`, `resync`, `applyCleanup`, and `analyzeCleanup` too. The run stops before its next item (book, folder, file): the one being moved, rewritten or converted is finished, and what was done stays and is announced. It then resolves with `cancelled: true` (`{ status: 'cancelled' }` for `countDeflate64` and `analyzeCleanup`, which yield no partial result). False when nothing is running or a stop was already asked. */
+  /** Stops the run over the library files in progress, whichever it is and whichever window started it: `addFolders`, `organize`, `organizeAll`, `convertCbr`, `countDeflate64`, `convertDeflate64`, `convertPdf`, `emptyDeleted`, `cleanFolders`, `removeMany`, `resync`, `applyCleanup`, and `analyzeCleanup` and `analyzePdf` too. The run stops before its next item (book, folder, file): the one being moved, rewritten or converted is finished, and what was done stays and is announced. It then resolves with `cancelled: true` (`{ status: 'cancelled' }` for `countDeflate64`, `analyzeCleanup`, `analyzePdf` and `convertPdf`, which yield no partial result). False when nothing is running or a stop was already asked. */
   cancelRun(): Promise<boolean>;
   /** How many CBR of the organized folder `convertCbr()` would convert, and what its `.deletedBySkeudenn` folder holds; an error when the organization is off or its folder unreachable. */
   countConvertible(): Promise<ConvertCountResult>;
@@ -125,6 +128,12 @@ export interface LibraryApi {
   countDeflate64(): Promise<Deflate64CountResult>;
   /** Rewrites each Deflate64 CBZ of the library with standard compression, in place: the book keeps its path, progress, rating, tags and lists. The original is replaced only once the new archive has been checked. Progress goes over `onScanProgress`; an error result when another run on the files is in progress. `cancelRun()` stops it before its next book (`cancelled: true`). */
   convertDeflate64(): Promise<ConvertDeflate64Result>;
+  /** Whether the book `id`, a PDF, can be converted to a CBZ (`convertPdf()`): it must be inside the organized folder (the organization on and its folder reachable) with its file here, not a cloud placeholder not downloaded yet. Otherwise says why (`reason`), for the hint of a disabled button. Reads nothing of the PDF. */
+  pdfConversionStatus(id: string): Promise<PdfConversionStatus>;
+  /** First step of converting a PDF book to a CBZ: reads the whole PDF in the decoder process and says whether every page is a scanned JPEG image that a CBZ can hold as it is (`convertible`, with the page count), or not (`unsupported`, with how many pages aren't). Writes nothing. Progress, page by page, goes over `onScanProgress`; `cancelRun()` stops it (`cancelled`). An error result when the book can't be converted (see `pdfConversionStatus()`), the PDF can't be read or another run on the files is in progress. */
+  analyzePdf(id: string): Promise<AnalyzePdfResult>;
+  /** Second step: writes the PDF book `id` as a CBZ of the PDF's original JPEG images, byte for byte, beside it, once checked; the book keeps its id (progress, rating, tags, details and lists are kept for every user) and now points at the CBZ, and the PDF moves to `.deletedBySkeudenn` at the root of the organized folder. Progress, page by page, goes over `onScanProgress`; `cancelRun()` stops it before its next page (`cancelled`). On a stop or a failure the PDF and the book are left as they were. An error result when the PDF isn't a pure scan any more, or for the reasons of `analyzePdf()`. */
+  convertPdf(id: string): Promise<ConvertPdfResult>;
   /** Deletes for good everything in the `.deletedBySkeudenn` folder of the organized folder, one item at a time; progress goes over `onScanProgress`, and `cancelRun()` stops it. */
   emptyDeleted(): Promise<EmptyDeletedResult>;
   /** How many folders of the organized folder `cleanFolders()` would move: those holding no book, only `.nfo` files and cover images; an error when the organization is off or its folder unreachable. */
@@ -149,7 +158,7 @@ export interface LibraryApi {
   takeStartupOrganization(): Promise<OrganizationOutcome | null>;
   /** Subscribes to the main process's `library:startup-organization` push, sent when that outcome is waiting (call `takeStartupOrganization` then); returns the unsubscribe function. */
   onStartupOrganization(listener: () => void): () => void;
-  /** Subscribes to the progress of `addFolders`, `resync` (also the one started at launch, sent to every window), `organizeAll`, `analyzeCleanup`, `applyCleanup`, `convertCbr`, `countDeflate64`, `convertDeflate64`, `emptyDeleted`, `cleanFolders` and `removeMany`; returns the unsubscribe function. */
+  /** Subscribes to the progress of `addFolders`, `resync` (also the one started at launch, sent to every window), `organizeAll`, `analyzeCleanup`, `applyCleanup`, `convertCbr`, `countDeflate64`, `convertDeflate64`, `analyzePdf`, `convertPdf`, `emptyDeleted`, `cleanFolders` and `removeMany`; returns the unsubscribe function. */
   onScanProgress(listener: (progress: ScanProgress) => void): () => void;
   /** Where the background measure of the books' page sizes is now (it runs after an import, a resync or the first opening of a book); resolves with the state a window that loads late missed. */
   imageScanStatus(): Promise<ImageScanProgress>;
@@ -376,6 +385,9 @@ const api: SkeudennApi = {
     convertCbr: () => ipcRenderer.invoke('library:convert-cbr'),
     countDeflate64: () => ipcRenderer.invoke('library:count-deflate64'),
     convertDeflate64: () => ipcRenderer.invoke('library:convert-deflate64'),
+    pdfConversionStatus: (id) => ipcRenderer.invoke('library:pdf-conversion-status', id),
+    analyzePdf: (id) => ipcRenderer.invoke('library:analyze-pdf', id),
+    convertPdf: (id) => ipcRenderer.invoke('library:convert-pdf', id),
     emptyDeleted: () => ipcRenderer.invoke('library:empty-deleted'),
     countOrphanFolders: () => ipcRenderer.invoke('library:count-orphan-folders'),
     cleanFolders: () => ipcRenderer.invoke('library:clean-folders'),

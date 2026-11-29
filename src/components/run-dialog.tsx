@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
 import type { Run } from '@/hooks/use-run';
 import { resyncStepLabel } from '@/lib/resync-step';
-import type { ScanFailure } from '@/shared/library';
+import type { ScanFailure, ScanProgress } from '@/shared/library';
 
 /** A foldable list of the files that failed, with the reason. `total` is the exact count: the list is cut at `MAX_REPORTED_FAILURES`. */
 export function FailureDetail({ failures, total }: { failures: ScanFailure[]; total: number }) {
@@ -89,13 +89,15 @@ export function RunReport({
  * the one that starts the run); the dialog adds the "Fermer" button. While `run` runs, the content and
  * the buttons give way to its progress (`progressLabel`, the step of a resynchronization, the gauge and
  * the file in hand) and an "Arrêter" button, and the dialog can't be closed: Escape, the backdrop and
- * the cross do nothing, so a run is never left going without its window.
+ * the cross do nothing, so a run is never left going without its window. `progressCount` words the count
+ * under the gauge when it isn't "n / total" books.
  */
 export function RunDialog({
   title,
   description,
   run,
   progressLabel,
+  progressCount,
   error,
   actions,
   onClose,
@@ -107,6 +109,8 @@ export function RunDialog({
   run: Run;
   /** What is running ("Organizing…"), above the progress. */
   progressLabel: string;
+  /** The count under the gauge for a progress ("Page 12 / 48"), instead of "processed / total". */
+  progressCount?: (progress: ScanProgress) => string;
   /** A refusal or a failure of the last step, in red under the content. */
   error?: string | null;
   /** The buttons of the step, shown when nothing runs (the dialog adds "Fermer"). */
@@ -130,7 +134,7 @@ export function RunDialog({
           <div className="flex flex-col gap-1.5">
             <p className="text-sm text-muted-foreground">{progressLabel}</p>
             {progress?.step && <p className="text-sm">{resyncStepLabel(progress.step)}</p>}
-            {progress && <RunProgress progress={progress} label={progressLabel} fileNameOnly />}
+            {progress && <RunProgress progress={progress} label={progressLabel} fileNameOnly countText={progressCount?.(progress)} />}
           </div>
         ) : (
           children

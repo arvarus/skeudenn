@@ -1,8 +1,9 @@
 import { Plus, X } from 'lucide-react';
-import { type ReactNode, useId, useState } from 'react';
+import { type ReactNode, useEffect, useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { BookCover } from '@/components/book-cover';
+import { ConvertPdfDialog } from '@/components/convert-pdf-dialog';
 import { CoverEditorDialog } from '@/components/cover-editor-dialog';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
@@ -17,16 +18,18 @@ import {
   validateForm,
 } from '@/lib/book-edit';
 import { creditRoleLabel, reviewFieldLabel } from '@/lib/metadata-review';
+import { convertButtonState } from '@/lib/pdf-conversion';
 import { LanguageFlag } from '@/components/language-flag';
 import { cn, formatLanguage } from '@/lib/utils';
-import { CREDIT_ROLES, type CreditRole, type LibraryEntry } from '@/shared/library';
+import { CREDIT_ROLES, type CreditRole, type LibraryEntry, type PdfConversionStatus } from '@/shared/library';
 
 const INPUT_CLASS =
   'h-8 rounded-md border bg-background px-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-invalid:border-destructive';
 
 /**
  * Edits a library entry's information by hand (title, series, volume, release date, language and
- * credits), with no lookup: the same fields as "Look up details", typed by the user.
+ * credits), with no lookup: the same fields as "Look up details", typed by the user. A PDF book also offers
+ * "Convertir en CBZ…" (ADR 0033), enabled when the main process says the PDF can be converted.
  */
 export function BookEditDialog({
   entry,
@@ -43,6 +46,23 @@ export function BookEditDialog({
   const [submitted, setSubmitted] = useState(false);
   const [saving, setSaving] = useState(false);
   const [coverOpen, setCoverOpen] = useState(false);
+  const [convertOpen, setConvertOpen] = useState(false);
+  // Whether the PDF can be converted, asked of the main process (which alone knows the folders); null until it answers.
+  const [pdfStatus, setPdfStatus] = useState<PdfConversionStatus | null>(null);
+  const convertButton = convertButtonState(entry.path, pdfStatus);
+  useEffect(() => {
+    if (!convertButton.visible) return;
+    let current = true;
+    window.skeudenn.library.pdfConversionStatus(entry.id).then(
+      (status) => current && setPdfStatus(status),
+      () => undefined,
+    );
+    return () => {
+      current = false;
+    };
+    // Asked once per book, when the window opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [entry.id]);
   const errors = validateForm(form);
   const shown = submitted ? errors : {};
 
@@ -94,6 +114,26 @@ export function BookEditDialog({
             {t('changeCover')}
           </Button>
         </div>
+
+        {convertButton.visible && (
+          <div className="flex flex-col items-start gap-1">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={!convertButton.enabled}
+              aria-describedby={convertButton.hint ? 'convert-pdf-hint' : undefined}
+              onClick={() => setConvertOpen(true)}
+            >
+              {t('convertPdf')}
+            </Button>
+            {convertButton.hint && (
+              <p id="convert-pdf-hint" className="text-xs text-muted-foreground">
+                {convertButton.hint}
+              </p>
+            )}
+          </div>
+        )}
 
         <div className="grid grid-cols-[auto_1fr] items-center gap-x-3 gap-y-2 text-sm">
           <Field label={reviewFieldLabel('title')} error={shown.title}>
@@ -244,6 +284,7 @@ export function BookEditDialog({
         </Button>
       </div>
       {coverOpen && <CoverEditorDialog entry={entry} onClose={() => setCoverOpen(false)} />}
+      {convertOpen && <ConvertPdfDialog entry={entry} onClose={() => setConvertOpen(false)} onConverted={onClose} />}
     </Dialog>
   );
 }

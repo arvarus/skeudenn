@@ -323,6 +323,45 @@ export type ConvertCbrResult =
   | { status: 'ok'; converted: number; failed: number; cancelled: boolean }
   | { status: 'error'; message: string };
 
+/** Why a book can't be converted from its PDF to a CBZ (see `library.pdfConversionStatus()`). */
+export const PDF_CONVERSION_UNAVAILABLE = [
+  'notPdf',
+  'organizationOff',
+  'folderUnreachable',
+  'outsideOrganizedFolder',
+  'cloudPlaceholder',
+  'fileMissing',
+] as const;
+
+/** One of `PDF_CONVERSION_UNAVAILABLE`: the book isn't a PDF, the organization is off or its folder unreachable, the book is outside that folder, its file is only stored online, or is missing. */
+export type PdfConversionUnavailable = (typeof PDF_CONVERSION_UNAVAILABLE)[number];
+
+/** Result of `library.pdfConversionStatus()`: whether a book's PDF can be converted to a CBZ, else why not. */
+export type PdfConversionStatus = { status: 'ok' } | { status: 'unavailable'; reason: PdfConversionUnavailable };
+
+/**
+ * Result of `library.analyzePdf()`: `convertible` when every page of the PDF is a scanned JPEG image that a CBZ
+ * can hold as it is (`pageCount` pages), `unsupported` when it isn't (`unsupportedPages` pages are not such an
+ * image, "at least" that many when `unsupportedAtLeast`, the analysis having stopped there; all of them for an
+ * encrypted PDF; `oversized` when every page is an image but one image painted on many pages would make the CBZ
+ * larger than the PDF allows), `cancelled` when `library.cancelRun()` stopped the analysis (nothing was
+ * changed). `error` carries a translated message (unreadable file, another run in progress, book not convertible).
+ */
+export type AnalyzePdfResult =
+  | { status: 'convertible'; pageCount: number }
+  | { status: 'unsupported'; pageCount: number; unsupportedPages: number; unsupportedAtLeast: boolean; oversized: boolean }
+  | { status: 'cancelled' }
+  | { status: 'error'; message: string };
+
+/**
+ * Result of `library.convertPdf()`: the book now is a CBZ of `pageCount` pages. `cancelled` when `library.cancelRun()`
+ * stopped it: the PDF and its book are as they were. `error` carries a translated message and means the same.
+ */
+export type ConvertPdfResult =
+  | { status: 'ok'; pageCount: number }
+  | { status: 'cancelled' }
+  | { status: 'error'; message: string };
+
 /**
  * Result of `library.countDeflate64()`: how many CBZ of the library use the Deflate64 compression, which only
  * `library.convertDeflate64()` can make readable. `cancelled` when `library.cancelRun()` stopped the check: a
