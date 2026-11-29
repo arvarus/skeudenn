@@ -46,6 +46,7 @@ import { isOnlineOnly } from './main/services/cloud-files';
 import { createImageStatsScanner } from './main/services/image-stats-scanner';
 import { createCbrConverter } from './main/services/cbr-conversion';
 import { createDeflate64Converter } from './main/services/deflate64-conversion';
+import { createPdfConverter } from './main/services/pdf-conversion';
 import { createFolderCleaner } from './main/services/folder-cleanup';
 import { createLibraryCleaner } from './main/services/library-cleanup';
 import { createLibraryOrganizer, createResynchronizer } from './main/services/library-organization';
@@ -202,6 +203,7 @@ app.whenReady().then(() => {
     cleaner: createLibraryCleaner(libraryRepo, decoder, broadcastDataChange, organizer.lock),
     converter: cbrConverter,
     deflate64: createDeflate64Converter(libraryRepo, decoder, broadcastDataChange, organizer.lock),
+    pdfConverter: createPdfConverter(libraryRepo, settingsRepo, decoder, broadcastDataChange, organizer.lock),
     folderCleaner: createFolderCleaner(settingsRepo, organizer.lock),
     remover: createLibraryRemover(libraryRepo, settingsRepo, decoder, broadcastDataChange, organizer.lock, {
       trash: (filePath) => shell.trashItem(filePath),

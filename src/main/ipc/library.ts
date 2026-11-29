@@ -24,6 +24,7 @@ import type { DecoderClient } from '../decoder/decoder-client';
 import type { ImageStatsScanner } from '../services/image-stats-scanner';
 import type { CbrConverter } from '../services/cbr-conversion';
 import type { Deflate64Converter } from '../services/deflate64-conversion';
+import type { PdfConverter } from '../services/pdf-conversion';
 import type { FolderCleaner } from '../services/folder-cleanup';
 import { normalizeFolders } from '../services/folder-selection';
 import { addFolderToLibrary } from '../services/library-add-folder';
@@ -96,6 +97,9 @@ export const LIBRARY_CHANNELS = {
   convertCbr: 'library:convert-cbr',
   countDeflate64: 'library:count-deflate64',
   convertDeflate64: 'library:convert-deflate64',
+  pdfConversionStatus: 'library:pdf-conversion-status',
+  analyzePdf: 'library:analyze-pdf',
+  convertPdf: 'library:convert-pdf',
   emptyDeleted: 'library:empty-deleted',
   countOrphanFolders: 'library:count-orphan-folders',
   cleanFolders: 'library:clean-folders',
@@ -143,6 +147,8 @@ export interface LibraryIpcDependencies {
   converter: CbrConverter;
   /** Rewrites the Deflate64 CBZ. */
   deflate64: Deflate64Converter;
+  /** The conversion of one book's scanned PDF to a CBZ. */
+  pdfConverter: PdfConverter;
   /** The cleaning of the orphan folders. */
   folderCleaner: FolderCleaner;
   /** The removal of a selection of books. */
@@ -177,6 +183,7 @@ export function registerLibraryIpc({
   cleaner,
   converter,
   deflate64,
+  pdfConverter,
   folderCleaner,
   remover,
   activeUser,
@@ -340,6 +347,13 @@ export function registerLibraryIpc({
   handle(LIBRARY_CHANNELS.countDeflate64, args(), (event) => deflate64.count(scanProgressTo(event)));
 
   handle(LIBRARY_CHANNELS.convertDeflate64, args(), (event) => deflate64.convert(scanProgressTo(event)));
+
+  // The book is named by its id, never a path. Both runs report over the scan channel, which the book's window follows.
+  handle(LIBRARY_CHANNELS.pdfConversionStatus, args(idArg), (_event, id) => pdfConverter.status(id));
+
+  handle(LIBRARY_CHANNELS.analyzePdf, args(idArg), (event, id) => pdfConverter.analyze(id, scanProgressTo(event)));
+
+  handle(LIBRARY_CHANNELS.convertPdf, args(idArg), (event, id) => pdfConverter.convert(id, scanProgressTo(event)));
 
   handle(LIBRARY_CHANNELS.emptyDeleted, args(), (event) => converter.emptyDeleted(scanProgressTo(event)));
 
