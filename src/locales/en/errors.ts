@@ -61,6 +61,9 @@ export default {
   pdfConversion: {
     unreadable: 'This PDF could not be read.',
     unsupported: 'Skeudenn doesn’t handle this type of PDF conversion yet.',
+    pageTree: 'The page structure of this PDF is not reliable (pages missing from it, listed twice or looping): it can’t be converted.',
+    pageCountMismatch: 'This PDF has {{found}} pages but the library knows {{expected}}: it is not converted, so that no page is lost.',
+    stillParked: 'The PDF could not be put back: it is now at {{path}}.',
     verifyFailed: 'The converted archive did not pass the check, the PDF was kept: {{path}}',
     failed: 'The PDF could not be converted, it was left as it was: {{message}}',
     unavailable: {

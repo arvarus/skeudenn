@@ -69,9 +69,18 @@ describe('ConvertPdfDialog', () => {
   });
 
   it('refuses a PDF that is not a pure scan, with the message and how many pages are not images, and offers no conversion', async () => {
-    open({ analyzePdf: vi.fn(async () => ({ status: 'unsupported' as const, pageCount: 210, unsupportedPages: 207 })) });
+    open({ analyzePdf: vi.fn(async () => ({ status: 'unsupported' as const, pageCount: 210, unsupportedPages: 207, unsupportedAtLeast: false, oversized: false })) });
     expect(await screen.findByText('Skeudenn ne gère pas encore ce type de conversion de PDF.')).toBeTruthy();
     expect(screen.getByText('207 pages ne sont pas des images numérisées.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Convertir' })).toBeNull();
+  });
+
+  it('says "at least" when the reading stopped early, and why a scan with shared images is refused', async () => {
+    open({ analyzePdf: vi.fn(async () => ({ status: 'unsupported' as const, pageCount: 3000, unsupportedPages: 20, unsupportedAtLeast: true, oversized: false })) });
+    expect(await screen.findByText('Au moins 20 pages ne sont pas des images numérisées.')).toBeTruthy();
+    cleanup();
+    open({ analyzePdf: vi.fn(async () => ({ status: 'unsupported' as const, pageCount: 40, unsupportedPages: 0, unsupportedAtLeast: false, oversized: true })) });
+    expect(await screen.findByText(/Les mêmes images servent sur plusieurs pages/)).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Convertir' })).toBeNull();
   });
 

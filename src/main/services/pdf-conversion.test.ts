@@ -1,3 +1,4 @@
+import { writeFileSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -138,7 +139,7 @@ describe('createPdfConverter', () => {
 
     it('says how many pages are not scans', async () => {
       const { id } = await addBook('book.pdf', [...scanPages(), { content: 'BT (x) Tj ET' }]);
-      expect(await setup().converter.analyze(id)).toEqual({ status: 'unsupported', pageCount: 4, unsupportedPages: 1 });
+      expect(await setup().converter.analyze(id)).toEqual({ status: 'unsupported', pageCount: 4, unsupportedPages: 1, unsupportedAtLeast: false, oversized: false });
     });
 
     it('stops when the run is cancelled, releasing the lock', async () => {
@@ -159,6 +160,24 @@ describe('createPdfConverter', () => {
 
       expect(await converter.analyze(repo.idOfPath(file)!)).toEqual({ status: 'error', message: 'Ce PDF n’a pas pu être lu.' });
       expect(await converter.analyze('unknown')).toMatchObject({ status: 'error', message: expect.stringContaining('introuvable') });
+    });
+
+    it('refuses a PDF whose pages are not as many as the library recorded, so that no page is lost', async () => {
+      const file = join(root, 'book.pdf');
+      await writeFile(file, await buildPdf(scanPages()));
+      repo.register(file, 'book', 5, 5, 1);
+      const { converter } = setup();
+      expect(await converter.analyze(repo.idOfPath(file)!)).toEqual({
+        status: 'error',
+        message: expect.stringContaining('compte 3 pages alors que la bibliothèque en connaît 5'),
+      });
+    });
+
+    it('compares nothing when the library does not know the page count', async () => {
+      const file = join(root, 'book.pdf');
+      await writeFile(file, await buildPdf(scanPages()));
+      repo.register(file, 'book', 0, 0, 1);
+      expect(await setup().converter.analyze(repo.idOfPath(file)!)).toEqual({ status: 'convertible', pageCount: 3 });
     });
 
     it('is refused while another run holds the lock', async () => {
@@ -242,6 +261,35 @@ describe('createPdfConverter', () => {
       await setup().converter.convert(id, onProgress);
       const importing = onProgress.mock.calls.map(([p]) => p as ScanProgress).filter((p) => p.phase === 'importing');
       expect(importing.map((p) => [p.processed, p.total])).toEqual([[0, 3], [1, 3], [2, 3], [3, 3]]);
+    });
+
+    it('leaves the book as it was, deleting the CBZ, when the library knows another page count', async () => {
+      const file = join(root, 'book.pdf');
+      await writeFile(file, await buildPdf(scanPages()));
+      repo.register(file, 'book', 5, 5, 1);
+      const id = repo.idOfPath(file)!;
+      const { converter, notify } = setup();
+
+      expect(await converter.convert(id)).toMatchObject({ status: 'error', message: expect.stringContaining('connaît 5') });
+      expect(repo.get(id)!.path).toBe(file);
+      expect(await readdir(root)).toEqual(['book.pdf']);
+      expect(notify).not.toHaveBeenCalled();
+    });
+
+    it('says where the PDF is when it can not be put back', async () => {
+      const { file, id } = await addBook('Serie/book.pdf');
+      // The database refuses the new path while something else has taken the PDF's own name, so it can't go back.
+      vi.spyOn(repo, 'updatePath').mockImplementation(() => {
+        writeFileSync(file, 'someone else');
+        return false;
+      });
+      const { converter } = setup();
+
+      const result = await converter.convert(id);
+      const parked = join(root, DELETED_BY_SKEUDENN_FOLDER, 'book.pdf');
+      expect(result).toEqual({ status: 'error', message: expect.stringContaining(`il se trouve maintenant dans ${parked}`) });
+      expect(await readdir(join(root, DELETED_BY_SKEUDENN_FOLDER))).toEqual(['book.pdf']);
+      expect(await readFile(file, 'utf8')).toBe('someone else');
     });
 
     it('stops when the run is cancelled and leaves the book as it was', async () => {

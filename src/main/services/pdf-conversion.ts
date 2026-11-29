@@ -6,7 +6,7 @@
  * which only calls it, so it runs under Vitest.
  * @module
  */
-import { rm, stat } from 'node:fs/promises';
+import { stat } from 'node:fs/promises';
 import path from 'node:path';
 
 import { comicFormat } from '../../shared/comic';
@@ -31,6 +31,7 @@ import type { LibraryNotifier, LibraryRunLock } from './library-organization';
 import { nfoPathFor } from './nfo';
 import { firstFreeName, isDirectory, markParked, requireTrashFolder } from './organized-folder';
 import type { PdfAnalysis, PdfConversion } from './pdf-converter';
+import { removeWithRetry } from './retry-remove';
 
 /** The part of the decoder process the conversion calls. */
 export interface PdfConversionDecoder {
@@ -63,6 +64,11 @@ export interface PdfConverter {
   convert(id: string, onProgress?: (progress: ScanProgress) => void): Promise<ConvertPdfResult>;
 }
 
+/** Whether the page count read from the PDF is not the one the library recorded when the book was scanned (0: not known, nothing to compare). */
+function pageCountDiffers(recorded: number, found: number): boolean {
+  return recorded > 0 && recorded !== found;
+}
+
 /** Builds the converter around the library and the decoder; `lock` is the one shared with the other runs over the files. */
 export function createPdfConverter(
   repo: LibraryRepository,
@@ -72,7 +78,7 @@ export function createPdfConverter(
   lock: LibraryRunLock,
 ): PdfConverter {
   /** Why the book can't be converted, or the book's PDF path and the organized folder when it can. */
-  const check = async (id: string): Promise<{ from: string; root: string } | { reason: PdfConversionUnavailable }> => {
+  const check = async (id: string): Promise<{ from: string; root: string; pageCount: number } | { reason: PdfConversionUnavailable }> => {
     const entry = repo.get(id);
     if (!entry) return { reason: 'fileMissing' };
     if (comicFormat(entry.path) !== 'PDF') return { reason: 'notPdf' };
@@ -83,7 +89,7 @@ export function createPdfConverter(
     if (!(await stat(entry.path).then((info) => info.isFile(), () => false))) return { reason: 'fileMissing' };
     // A placeholder of a cloud drive would be downloaded whole by reading it.
     if (await isOnlineOnly(entry.path)) return { reason: 'cloudPlaceholder' };
-    return { from: entry.path, root };
+    return { from: entry.path, root, pageCount: entry.pageCount };
   };
 
   /** Reports the pages of a decoder call as the progress of a run on `from`. */
@@ -102,7 +108,12 @@ export function createPdfConverter(
       try {
         const checked = await check(id);
         if ('reason' in checked) return { status: 'error', message: pdfConversionUnavailableMessage(checked.reason) };
-        return await decoder.analyzePdf(checked.from, { signal, onProgress: follow(checked.from, onProgress) });
+        const analysis = await decoder.analyzePdf(checked.from, { signal, onProgress: follow(checked.from, onProgress) });
+        // The pages the library recorded (read by the reader's own PDF library) must be those that would be copied.
+        if (analysis.status === 'convertible' && pageCountDiffers(checked.pageCount, analysis.pageCount)) {
+          return { status: 'error', message: t('errors:pdfConversion.pageCountMismatch', { found: analysis.pageCount, expected: checked.pageCount }) };
+        }
+        return analysis;
       } catch (error) {
         return { status: 'error', message: errorText(error) };
       } finally {
@@ -119,6 +130,7 @@ export function createPdfConverter(
       let from: string | null = null;
       let parked: string | null = null;
       let committed = false;
+      let stillParked: string | null = null;
       try {
         const checked = await check(id);
         if ('reason' in checked) return { status: 'error', message: pdfConversionUnavailableMessage(checked.reason) };
@@ -130,6 +142,9 @@ export function createPdfConverter(
         const result = await decoder.convertPdf(from, to, { signal, onProgress: follow(from, onProgress) });
         if (result.status === 'cancelled') return { status: 'cancelled' };
         if (result.status === 'unsupported') return { status: 'error', message: t('errors:pdfConversion.unsupported') };
+        if (pageCountDiffers(checked.pageCount, result.pageCount)) {
+          throw new Error(t('errors:pdfConversion.pageCountMismatch', { found: result.pageCount, expected: checked.pageCount }));
+        }
 
         // The PDF leaves the library folders for good only once the CBZ exists and was checked.
         const target = await firstFreeName(trash, stem, path.extname(from), () => true);
@@ -155,14 +170,22 @@ export function createPdfConverter(
       } catch (error) {
         // Before the entry named the CBZ nothing half-done is left: it still names the PDF, put back where it was.
         if (!committed) {
-          if (parked && from) await moveFile(parked, from).catch(() => undefined);
+          // The PDF must not be lost: when it can't go back, the message says where it is.
+          if (parked && from) {
+            try {
+              await moveFile(parked, from);
+            } catch {
+              stillParked = parked;
+            }
+          }
           if (to) {
-            await rm(to, { force: true }).catch(() => undefined);
+            await removeWithRetry(to);
             // A decoder killed mid-way couldn't remove its own temporary file.
-            await rm(`${to}.converting.tmp`, { force: true }).catch(() => undefined);
+            await removeWithRetry(`${to}.converting.tmp`);
           }
         }
-        return { status: 'error', message: t('errors:pdfConversion.failed', { message: errorText(error) }) };
+        const failure = t('errors:pdfConversion.failed', { message: errorText(error) });
+        return { status: 'error', message: stillParked ? `${failure} ${t('errors:pdfConversion.stillParked', { path: stillParked })}` : failure };
       } finally {
         onProgress({ phase: 'done', processed: 0, total: 0, currentFile: '' });
         lock.end();

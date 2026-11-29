@@ -5,8 +5,8 @@
  * and only then gives it its name. The PDF itself is never touched here (the caller decides what becomes of it).
  * @module
  */
-import { createWriteStream } from 'node:fs';
-import { access, rename, rm } from 'node:fs/promises';
+import { constants as fsConstants, createWriteStream } from 'node:fs';
+import { copyFile, link, unlink } from 'node:fs/promises';
 import { PassThrough } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { ZipFile } from 'yazl';
@@ -14,11 +14,20 @@ import { ZipFile } from 'yazl';
 import { t } from '../../shared/i18n';
 import { CbzArchive } from './cbz-archive';
 import { isConvertible, scanPdf, type ScanContext } from './pdf-scan';
+import { removeWithRetry } from './retry-remove';
 
 /** What the decoder tells about a PDF it analysed: see {@link analyzePdf}. */
 export type PdfAnalysis =
   | { status: 'convertible'; pageCount: number }
-  | { status: 'unsupported'; pageCount: number; unsupportedPages: number }
+  | {
+      status: 'unsupported';
+      pageCount: number;
+      /** Pages that are not a scanned image; "at least" when `unsupportedAtLeast`, the scan having stopped there. */
+      unsupportedPages: number;
+      unsupportedAtLeast: boolean;
+      /** Every page is a scanned image, but the copy would be larger than the PDF allows (one image painted on many pages). */
+      oversized: boolean;
+    }
   | { status: 'cancelled' };
 
 /** What the decoder tells about a PDF it converted: see {@link convertPdfToCbz}. */
@@ -45,7 +54,13 @@ export async function analyzePdf(pdfPath: string, context: ScanContext): Promise
   if (scan.status === 'cancelled') return scan;
   return isConvertible(scan)
     ? { status: 'convertible', pageCount: scan.pageCount }
-    : { status: 'unsupported', pageCount: scan.pageCount, unsupportedPages: scan.unsupportedPages };
+    : {
+        status: 'unsupported',
+        pageCount: scan.pageCount,
+        unsupportedPages: scan.unsupportedPages,
+        unsupportedAtLeast: scan.truncated,
+        oversized: scan.oversized,
+      };
 }
 
 /**
@@ -62,32 +77,56 @@ export async function convertPdfToCbz(pdfPath: string, cbzPath: string, context:
   if (scan.status === 'cancelled') return scan;
   if (!isConvertible(scan)) return { status: 'unsupported' };
   const jpegs = scan.jpegs as Uint8Array[];
+  const limit = scan.outputLimit;
 
   const temporary = `${cbzPath}.converting.tmp`;
   try {
-    await rm(temporary, { force: true });
-    if (!(await writeStored(temporary, jpegs, context))) return { status: 'cancelled' };
+    await removeWithRetry(temporary);
+    if (!(await writeStored(temporary, jpegs, limit, context))) return { status: 'cancelled' };
     await verify(temporary, jpegs, pdfPath, context.signal);
     if (context.signal.aborted) {
-      await rm(temporary, { force: true });
+      await removeWithRetry(temporary);
       return { status: 'cancelled' };
     }
-    // Checked as late as possible, just before the rename.
-    if (await access(cbzPath).then(() => true, () => false)) {
-      throw Object.assign(new Error(`${cbzPath} already exists`), { code: 'EEXIST' });
-    }
-    await rename(temporary, cbzPath);
+    await publish(temporary, cbzPath);
     return { status: 'ok', pageCount: jpegs.length, fileCount: jpegs.length };
   } catch (error) {
-    await rm(temporary, { force: true });
+    await removeWithRetry(temporary);
     throw error;
   }
 }
 
-/** Writes `jpegs` as stored entries of a ZIP at `file`; false when stopped (the partial file is removed). */
-async function writeStored(file: string, jpegs: Uint8Array[], context: ScanContext): Promise<boolean> {
+/**
+ * Gives the finished archive its name without ever replacing a file that is there, even one that appeared since
+ * the name was chosen: a hard link fails with `EEXIST` when the name is taken, and the temporary name is then
+ * dropped. Where the file system has no hard links (FAT, some network drives) the file is copied with
+ * `COPYFILE_EXCL`, which refuses an existing destination the same way, then the temporary file is dropped.
+ */
+async function publish(temporary: string, destination: string): Promise<void> {
+  try {
+    await link(temporary, destination);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw error;
+    try {
+      await copyFile(temporary, destination, fsConstants.COPYFILE_EXCL);
+    } catch (copyError) {
+      // A copy that failed midway leaves a partial file, ours only when the failure isn't the name being taken.
+      if ((copyError as NodeJS.ErrnoException).code !== 'EEXIST') await removeWithRetry(destination);
+      throw copyError;
+    }
+  }
+  await unlink(temporary).catch(() => removeWithRetry(temporary));
+}
+
+/**
+ * Writes `jpegs` as stored entries of a ZIP at `file` (which must not exist: the stale one is removed before), at most
+ * `limit` bytes of them; false when stopped (the partial file is removed). A page painted several times is written
+ * each time, so the total is bounded here too, whatever the scan said.
+ */
+async function writeStored(file: string, jpegs: Uint8Array[], limit: number, context: ScanContext): Promise<boolean> {
   const out = new ZipFile();
-  const stream = createWriteStream(file);
+  const stream = createWriteStream(file, { flags: 'wx' });
+  let bytesWritten = 0;
   // yazl reports a failure of an entry's source as an event of the archive, not through the stream: an unhandled one would end the process.
   const failed = new Promise<never>((_resolve, reject) => out.once('error', reject));
   const written = pipeline(out.outputStream, stream);
@@ -96,6 +135,8 @@ async function writeStored(file: string, jpegs: Uint8Array[], context: ScanConte
     out.addReadStreamLazy(pageEntryName(index, jpegs.length), { mtime, compress: false }, (callback) => {
       // Checked between two pages only: the page being written is finished.
       if (context.signal.aborted) return callback(new Cancelled(), undefined as never);
+      bytesWritten += jpeg.length;
+      if (bytesWritten > limit) return callback(new Error(t('errors:pdfConversion.unsupported')), undefined as never);
       context.progress(index, jpegs.length);
       const page = new PassThrough();
       page.end(Buffer.from(jpeg.buffer, jpeg.byteOffset, jpeg.byteLength));
@@ -111,7 +152,7 @@ async function writeStored(file: string, jpegs: Uint8Array[], context: ScanConte
     // The race may have been lost to the archive's own failure: the file stays open until it is closed.
     stream.destroy();
     await new Promise<void>((resolve) => (stream.closed ? resolve() : stream.once('close', () => resolve())));
-    await rm(file, { force: true });
+    await removeWithRetry(file);
     if (error instanceof Cancelled) return false;
     throw error;
   }

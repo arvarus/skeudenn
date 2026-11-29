@@ -342,12 +342,14 @@ export type PdfConversionStatus = { status: 'ok' } | { status: 'unavailable'; re
 /**
  * Result of `library.analyzePdf()`: `convertible` when every page of the PDF is a scanned JPEG image that a CBZ
  * can hold as it is (`pageCount` pages), `unsupported` when it isn't (`unsupportedPages` pages are not such an
- * image; all of them for an encrypted PDF), `cancelled` when `library.cancelRun()` stopped the analysis (nothing was
+ * image, "at least" that many when `unsupportedAtLeast`, the analysis having stopped there; all of them for an
+ * encrypted PDF; `oversized` when every page is an image but one image painted on many pages would make the CBZ
+ * larger than the PDF allows), `cancelled` when `library.cancelRun()` stopped the analysis (nothing was
  * changed). `error` carries a translated message (unreadable file, another run in progress, book not convertible).
  */
 export type AnalyzePdfResult =
   | { status: 'convertible'; pageCount: number }
-  | { status: 'unsupported'; pageCount: number; unsupportedPages: number }
+  | { status: 'unsupported'; pageCount: number; unsupportedPages: number; unsupportedAtLeast: boolean; oversized: boolean }
   | { status: 'cancelled' }
   | { status: 'error'; message: string };
 

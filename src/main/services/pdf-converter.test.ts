@@ -1,11 +1,13 @@
 import StreamZip from 'node-stream-zip';
+import { writeFileSync } from 'node:fs';
 import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { applyLanguage } from '../../shared/i18n';
-import { buildPdf, realJpeg, scanPage, type TestPage } from '../test-pdf';
+import { PDFDict, PDFName } from 'pdf-lib';
+import { buildPdf, fakeJpeg, fullPageImage, paddedJpeg, realJpeg, scanPage, type TestPage } from '../test-pdf';
 import { CbzArchive } from './cbz-archive';
 import { analyzePdf, convertPdfToCbz, pageEntryName } from './pdf-converter';
 import type { ScanContext } from './pdf-scan';
@@ -49,7 +51,7 @@ describe('pdf-converter', () => {
 
     it('says how many pages are not scans', async () => {
       await writePdf([...scanPages(), { content: '0 0 5 5 re f' }, { content: 'BT (x) Tj ET' }]);
-      expect(await analyzePdf(pdf, context())).toEqual({ status: 'unsupported', pageCount: 5, unsupportedPages: 2 });
+      expect(await analyzePdf(pdf, context())).toEqual({ status: 'unsupported', pageCount: 5, unsupportedPages: 2, unsupportedAtLeast: false, oversized: false });
     });
 
     it('reports its progress and can be stopped', async () => {
@@ -135,7 +137,40 @@ describe('pdf-converter', () => {
       expect(await readdir(folder)).toEqual(['book.pdf']);
     });
 
-    it('replaces a stale temporary file of an earlier attempt', async () => {
+    it('does not replace a CBZ that appears at its name after the name was chosen, and leaves no temporary file', async () => {
+    await writePdf(scanPages());
+    // Written once every page is, which is when the archive is closed and checked: after the name was free.
+    const run = convertPdfToCbz(
+      pdf,
+      cbz,
+      context({
+        progress: (processed, total) => {
+          if (processed === total) writeFileSync(cbz, 'someone else, just now');
+        },
+      }),
+    );
+    await expect(run).rejects.toMatchObject({ code: 'EEXIST' });
+    expect(await readFile(cbz, 'utf8')).toBe('someone else, just now');
+    expect(await readdir(folder)).toEqual(['book.cbz', 'book.pdf']);
+  });
+
+  it('refuses a scan whose copy would be larger than the PDF (one image painted on many pages), writing nothing', async () => {
+    const big = paddedJpeg(fakeJpeg({ width: 60, height: 90, components: 3 }), 50_000);
+    const bytes = await buildPdf(Array.from({ length: 40 }, (): TestPage => ({ content: fullPageImage() })), {
+      mutate(document) {
+        const shared = document.context.register(
+          document.context.stream(big, { Type: 'XObject', Subtype: 'Image', Width: 60, Height: 90, BitsPerComponent: 8, Filter: 'DCTDecode', ColorSpace: 'DeviceRGB' } as never),
+        );
+        for (const page of document.getPages()) page.node.Resources()!.lookup(PDFName.of('XObject'), PDFDict).set(PDFName.of('Im0'), shared);
+      },
+    });
+    await writeFile(pdf, bytes);
+    expect(await analyzePdf(pdf, context())).toEqual({ status: 'unsupported', pageCount: 40, unsupportedPages: 0, unsupportedAtLeast: false, oversized: true });
+    expect(await convertPdfToCbz(pdf, cbz, context())).toEqual({ status: 'unsupported' });
+    expect(await readdir(folder)).toEqual(['book.pdf']);
+  });
+
+  it('replaces a stale temporary file of an earlier attempt', async () => {
       await writePdf(scanPages());
       await writeFile(`${cbz}.converting.tmp`, 'half written');
       expect(await convertPdfToCbz(pdf, cbz, context())).toMatchObject({ status: 'ok' });

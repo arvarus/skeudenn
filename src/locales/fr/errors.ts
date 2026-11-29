@@ -62,6 +62,9 @@ const errors: Translation<typeof en> = {
   pdfConversion: {
     unreadable: 'Ce PDF n’a pas pu être lu.',
     unsupported: 'Skeudenn ne gère pas encore ce type de conversion de PDF.',
+    pageTree: 'La structure des pages de ce PDF n’est pas fiable (pages manquantes, listées deux fois ou en boucle) : il ne peut pas être converti.',
+    pageCountMismatch: 'Ce PDF compte {{found}} pages alors que la bibliothèque en connaît {{expected}} : il n’est pas converti, pour qu’aucune page ne soit perdue.',
+    stillParked: 'Le PDF n’a pas pu être remis en place : il se trouve maintenant dans {{path}}.',
     verifyFailed: 'L’archive convertie n’a pas passé la vérification, le PDF est conservé : {{path}}',
     failed: 'Le PDF n’a pas pu être converti, il a été laissé tel quel : {{message}}',
     unavailable: {

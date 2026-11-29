@@ -11,7 +11,7 @@ import type { LibraryEntry } from '@/shared/library';
 type Stage =
   | { name: 'checking' }
   | { name: 'convertible'; pageCount: number }
-  | { name: 'unsupported'; unsupportedPages: number }
+  | { name: 'unsupported'; unsupportedPages: number; atLeast: boolean; oversized: boolean }
   | { name: 'stopped' }
   | { name: 'failed' }
   | { name: 'report'; cancelled: boolean; pageCount: number };
@@ -46,7 +46,12 @@ export function ConvertPdfDialog({
     try {
       const answer = await run.start(() => window.skeudenn.library.analyzePdf(entry.id));
       if (answer.status === 'convertible') setStage({ name: 'convertible', pageCount: answer.pageCount });
-      else if (answer.status === 'unsupported') setStage({ name: 'unsupported', unsupportedPages: answer.unsupportedPages });
+      else if (answer.status === 'unsupported') setStage({
+          name: 'unsupported',
+          unsupportedPages: answer.unsupportedPages,
+          atLeast: answer.unsupportedAtLeast,
+          oversized: answer.oversized,
+        });
       else if (answer.status === 'cancelled') setStage({ name: 'stopped' });
       else {
         setError(answer.message);
@@ -107,8 +112,11 @@ export function ConvertPdfDialog({
         <div className="flex flex-col gap-1">
           <p className="text-sm">{t('errors:pdfConversion.unsupported')}</p>
           {stage.unsupportedPages > 0 && (
-            <p className="text-sm text-muted-foreground">{t('bookEdit:pdf.unsupportedPages', { count: stage.unsupportedPages })}</p>
+            <p className="text-sm text-muted-foreground">
+              {t(stage.atLeast ? 'bookEdit:pdf.unsupportedPagesAtLeast' : 'bookEdit:pdf.unsupportedPages', { count: stage.unsupportedPages })}
+            </p>
           )}
+          {stage.oversized && <p className="text-sm text-muted-foreground">{t('bookEdit:pdf.oversized')}</p>}
         </div>
       )}
       {stage.name === 'stopped' && <p className="text-sm">{t('bookEdit:pdf.checkStopped')}</p>}
