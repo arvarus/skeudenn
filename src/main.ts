@@ -42,6 +42,7 @@ import { registerUserIpc } from './main/ipc/users';
 import { applyMainLanguage, onMainLanguageApplied } from './main/language';
 import { comicPathFromArgv } from './main/launch-files';
 import { isPermissionAllowed } from './main/permissions';
+import { windowTitle } from './main/window-title';
 import { isOnlineOnly } from './main/services/cloud-files';
 import { createImageStatsScanner } from './main/services/image-stats-scanner';
 import { createCbrConverter } from './main/services/cbr-conversion';
@@ -88,7 +89,7 @@ const createWindow = () => {
     height: 800,
     minWidth: 800,
     minHeight: 600,
-    title: 'Skeudenn',
+    title: windowTitle(app.getVersion()),
     icon: windowIcon,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
@@ -109,6 +110,8 @@ const createWindow = () => {
   // A redirect is a navigation too: the app's page never legitimately redirects.
   mainWindow.webContents.on('will-redirect', (event) => event.preventDefault());
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  // The page's <title> (index.html) would replace the title above once it loads: keep the version in it.
+  mainWindow.on('page-title-updated', (event) => event.preventDefault());
 
   if (MAIN_WINDOW_VITE_DEV_SERVER_URL) {
     mainWindow.loadURL(MAIN_WINDOW_VITE_DEV_SERVER_URL);

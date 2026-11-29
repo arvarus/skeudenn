@@ -134,6 +134,10 @@ The interface is available in English and French. By default it follows the oper
 
 While the app loads its data (settings and language), the window shows a centered spinner instead of a blank page. It follows the system's light or dark appearance and disappears as soon as the interface is displayed.
 
+## Window title
+
+The title bar of the window shows the app's name followed by its version, for example "Skeudenn 0.27.0".
+
 ## Sidebar
 
 The button at the top of the sidebar collapses it to a column of icons, to give more room to the reader. The state is remembered like the other settings.
