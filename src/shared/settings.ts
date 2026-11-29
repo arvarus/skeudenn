@@ -326,6 +326,12 @@ export interface AppSettings {
    * one addition to the next, checked by default.
    */
   watchAddedFolders: boolean;
+  /**
+   * State of the "Keep the PDF in my library" box of the PDF to CBZ conversion window (ADR 0033, ADR 0034):
+   * whether the PDF stays in the library as it is, the CBZ becoming a second book of the same title, rather than
+   * replacing it. Remembered from one conversion to the next, off by default; personal.
+   */
+  keepPdfWhenConverting: boolean;
   /** Folder last added with "Ajouter des dossiers…" (or the parent they share; empty before the first addition): where the next folder dialog opens. */
   lastScanFolder: string;
 }
@@ -369,6 +375,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   lastBackupAt: '',
   lastResyncAt: '',
   watchAddedFolders: true,
+  keepPdfWhenConverting: false,
   lastScanFolder: '',
   libraryOrganization: 'off',
   libraryOrganizationFolder: '',
@@ -502,6 +509,7 @@ export const SETTING_VALIDATORS: SettingValidators = {
   lastBackupAt: (value): value is string => isString(value) && (value === '' || !Number.isNaN(Date.parse(value))),
   lastResyncAt: (value): value is string => isString(value) && (value === '' || !Number.isNaN(Date.parse(value))),
   watchAddedFolders: isBoolean,
+  keepPdfWhenConverting: isBoolean,
   lastScanFolder: isShortString,
   libraryOrganization: (value): value is LibraryOrganization => value === 'off' || value === 'ask' || value === 'always',
   libraryOrganizationFolder: isShortString,

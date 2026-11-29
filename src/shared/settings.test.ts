@@ -103,6 +103,16 @@ describe('book reading mode settings', () => {
   });
 });
 
+describe('keepPdfWhenConverting', () => {
+  it('is off by default, a boolean, and personal', () => {
+    expect(DEFAULT_SETTINGS.keepPdfWhenConverting).toBe(false);
+    expect(isValidSetting('keepPdfWhenConverting', true)).toBe(true);
+    expect(isValidSetting('keepPdfWhenConverting', 'yes')).toBe(false);
+    expect(isValidSetting('keepPdfWhenConverting', 1)).toBe(false);
+    expect(SHARED_SETTINGS).not.toContain('keepPdfWhenConverting');
+  });
+});
+
 describe('isSettingKey', () => {
   it('only accepts own setting names', () => {
     expect(isSettingKey('pageSpacing')).toBe(true);
