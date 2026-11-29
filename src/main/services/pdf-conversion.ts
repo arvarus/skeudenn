@@ -2,11 +2,13 @@
  * Converting the scanned PDF of one book to a CBZ made of the PDF's own JPEG images (ADR 0033), started from
  * the book's edit window. Like the CBR conversion (ADR 0025) the entry keeps its id, so progress, rating, tags
  * and lists stay, and the PDF goes to `.deletedBySkeudenn` at the root of the organized folder; unlike it, it is
- * one book at a time and a first step says whether the PDF can be converted at all. Kept out of the IPC layer,
- * which only calls it, so it runs under Vitest.
+ * one book at a time and a first step says whether the PDF can be converted at all. Or, when asked to keep the
+ * PDF (ADR 0034), the PDF and its entry stay as they are and the CBZ becomes a second entry of the same book.
+ * Kept out of the IPC layer, which only calls it, so it runs under Vitest.
  * @module
  */
-import { stat } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { copyFile, lstat, stat } from 'node:fs/promises';
 import path from 'node:path';
 
 import { comicFormat } from '../../shared/comic';
@@ -57,16 +59,30 @@ export interface PdfConverter {
   analyze(id: string, onProgress?: (progress: ScanProgress) => void): Promise<AnalyzePdfResult>;
   /**
    * Converts the book's PDF: the CBZ is written beside it (checked, then named like the PDF, `name (2).cbz` when
-   * taken), the entry is pointed at it and the PDF moves to `.deletedBySkeudenn`. Reports each page written through
-   * `onProgress`. Holds the shared lock, whose `cancel()` stops it before its next page. The PDF and the entry are
-   * left as they were on a stop or a failure, and the CBZ removed. An error result when the PDF turns out not to be a pure scan.
+   * taken). Without `keepPdf` the entry is pointed at it and the PDF moves to `.deletedBySkeudenn`. With `keepPdf`
+   * the PDF stays where it is and its entry is not touched: the CBZ becomes a new entry (see
+   * `LibraryRepository.addFormatOf()`: the details and every user's personal data are copied, the reading lists are
+   * not), and the PDF's cover and `.nfo` are copied beside it, announced with the new entry. Reports each page
+   * written through `onProgress`. Holds the shared lock, whose `cancel()` stops it before its next page. The PDF and
+   * the entry are left as they were on a stop or a failure, no new entry is left, and the CBZ removed. An error
+   * result when the PDF turns out not to be a pure scan.
    */
-  convert(id: string, onProgress?: (progress: ScanProgress) => void): Promise<ConvertPdfResult>;
+  convert(id: string, keepPdf?: boolean, onProgress?: (progress: ScanProgress) => void): Promise<ConvertPdfResult>;
 }
 
 /** Whether the page count read from the PDF is not the one the library recorded when the book was scanned (0: not known, nothing to compare). */
 function pageCountDiffers(recorded: number, found: number): boolean {
   return recorded > 0 && recorded !== found;
+}
+
+/** Copies a sidecar of the PDF (its cover, its `.nfo`) to the CBZ's name: a regular file only, never over one that is there. Best effort. */
+async function copySidecar(from: string, to: string): Promise<void> {
+  try {
+    if (!(await lstat(from)).isFile()) return;
+    await copyFile(from, to, constants.COPYFILE_EXCL);
+  } catch {
+    // None to copy, or one already there: the book simply has no such file beside it.
+  }
 }
 
 /** Builds the converter around the library and the decoder; `lock` is the one shared with the other runs over the files. */
@@ -122,7 +138,7 @@ export function createPdfConverter(
       }
     },
 
-    async convert(id, onProgress = () => undefined) {
+    async convert(id, keepPdf = false, onProgress = () => undefined) {
       const signal = lock.tryStart('convert');
       if (!signal) return { status: 'error', message: lock.busyMessage() };
       // Where the CBZ goes, where the PDF was parked, and whether the entry names the CBZ yet: a failure undoes what it must.
@@ -137,13 +153,32 @@ export function createPdfConverter(
         from = checked.from;
         const stem = path.basename(from, path.extname(from));
         // Checked before converting: a trash that is a link or a junction fails the conversion, nothing is moved through it.
-        const trash = await requireTrashFolder(checked.root);
+        // Kept, the PDF goes nowhere: no trash is needed.
+        const trash = keepPdf ? null : await requireTrashFolder(checked.root);
         to = await firstFreeName(path.dirname(from), stem, '.cbz', (candidate) => !repo.hasPath(candidate));
         const result = await decoder.convertPdf(from, to, { signal, onProgress: follow(from, onProgress) });
         if (result.status === 'cancelled') return { status: 'cancelled' };
         if (result.status === 'unsupported') return { status: 'error', message: t('errors:pdfConversion.unsupported') };
         if (pageCountDiffers(checked.pageCount, result.pageCount)) {
           throw new Error(t('errors:pdfConversion.pageCountMismatch', { found: result.pageCount, expected: checked.pageCount }));
+        }
+
+        if (trash === null) {
+          // Kept (no trash folder was asked for): the PDF and its entry stay as they are: the CBZ is a new entry, written with the personal data in one transaction.
+          const added = repo.addFormatOf(id, to, {
+            pageCount: result.pageCount,
+            fileCount: result.fileCount,
+            fileSize: await stat(to).then((info) => info.size, () => 0),
+          });
+          // Refused (the path taken meanwhile, the book gone), or thrown ("database is locked"…): handled below, the CBZ goes.
+          if (!added) throw new Error('path refused');
+          committed = true;
+          // Past this point the CBZ is a book of the library: what follows is best effort and never undoes it.
+          await copySidecar(coverSidecarPath(from), coverSidecarPath(to));
+          await copySidecar(nfoPathFor(from), nfoPathFor(to));
+          await decoder.thumbnail(to).catch(() => undefined);
+          notify({ scope: 'library', upserted: [added] });
+          return { status: 'ok', pageCount: result.pageCount };
         }
 
         // The PDF leaves the library folders for good only once the CBZ exists and was checked.

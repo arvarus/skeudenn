@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { appData } from '@/lib/app-data';
 import type { AnalyzePdfResult, ConvertPdfResult } from '@/shared/library';
 import { libraryEntry } from '@/test/fixtures';
 import { deferred, scanProgressChannel } from '@/test/runs';
@@ -9,16 +10,19 @@ import { renderWithSkeudenn, type FakeSkeudenn } from '@/test/skeudenn';
 import { ConvertPdfDialog } from './convert-pdf-dialog';
 
 afterEach(cleanup);
+// The renderer's data store is one per test file: each test starts with the box unticked, the default.
+beforeEach(() => appData.updateSetting('keepPdfWhenConverting', false, async () => undefined));
 
 const entry = libraryEntry('green-manor', { path: '/organized/Green Manor/Green Manor T01.pdf' });
 
 /** Renders the window with `library` faked and a progress channel the test pushes through. */
-function open(library: FakeSkeudenn['library'] = {}) {
+function open(library: FakeSkeudenn['library'] = {}, settings: FakeSkeudenn['settings'] = {}) {
   const channel = scanProgressChannel();
   const onClose = vi.fn();
   const onConverted = vi.fn();
   renderWithSkeudenn(<ConvertPdfDialog entry={entry} onClose={onClose} onConverted={onConverted} />, {
     library: { onScanProgress: channel.onScanProgress, ...library },
+    settings,
   });
   return { ...channel, onClose, onConverted };
 }
@@ -53,7 +57,7 @@ describe('ConvertPdfDialog', () => {
     const { push, onClose, onConverted } = open({ analyzePdf: vi.fn(async () => convertible(3)), convertPdf });
 
     fireEvent.click(await screen.findByRole('button', { name: 'Convertir' }));
-    expect(convertPdf).toHaveBeenCalledWith('green-manor');
+    expect(convertPdf).toHaveBeenCalledWith('green-manor', false);
     push({ phase: 'importing', processed: 1, total: 3, currentFile: entry.path });
     expect(await screen.findByText(/Page 2 \/ 3/)).toBeTruthy();
 
@@ -65,7 +69,62 @@ describe('ConvertPdfDialog', () => {
     expect(onConverted).not.toHaveBeenCalled();
     fireEvent.click(screen.getAllByRole('button', { name: 'Fermer' })[0]!);
     expect(onConverted).toHaveBeenCalledTimes(1);
+    expect(onConverted).toHaveBeenCalledWith(false);
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  describe('"Conserver le PDF dans ma bibliothèque"', () => {
+    const keepBox = () => screen.getByRole('checkbox', { name: 'Conserver le PDF dans ma bibliothèque' }) as HTMLInputElement;
+
+    it('is offered with "Convertir", unticked at first, saying what happens to the book', async () => {
+      open({ analyzePdf: vi.fn(async () => convertible()) });
+      await screen.findByRole('button', { name: 'Convertir' });
+      expect(keepBox().checked).toBe(false);
+      expect(screen.getByText(/Le livre garde sa progression, sa note et ses listes, et devient le CBZ/)).toBeTruthy();
+    });
+
+    it('is not offered when the PDF can not be converted', async () => {
+      open({ analyzePdf: vi.fn(async () => ({ status: 'unsupported' as const, pageCount: 3, unsupportedPages: 3, unsupportedAtLeast: false, oversized: false })) });
+      await screen.findByText('Skeudenn ne gère pas encore ce type de conversion de PDF.');
+      expect(screen.queryByRole('checkbox')).toBeNull();
+    });
+
+    it('is remembered as a personal setting when ticked, and sent with the conversion', async () => {
+      const set = vi.fn(async () => undefined);
+      const convertPdf = vi.fn(async () => ({ status: 'ok' as const, pageCount: 48 }));
+      const { onConverted } = open({ analyzePdf: vi.fn(async () => convertible()), convertPdf }, { set });
+      await screen.findByRole('button', { name: 'Convertir' });
+
+      fireEvent.click(keepBox());
+      expect(set).toHaveBeenCalledWith('keepPdfWhenConverting', true);
+      expect(keepBox().checked).toBe(true);
+      expect(screen.getByText(/Le PDF et son livre ne changent pas/)).toBeTruthy();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Convertir' }));
+      expect(convertPdf).toHaveBeenCalledWith('green-manor', true);
+      expect(await screen.findByText('Le CBZ a été ajouté à votre bibliothèque, à côté du PDF.')).toBeTruthy();
+
+      // The book is untouched: the edit window is told it was kept.
+      fireEvent.click(screen.getAllByRole('button', { name: 'Fermer' })[0]!);
+      expect(onConverted).toHaveBeenCalledWith(true);
+    });
+
+    it('says that nothing was added when a conversion that keeps the PDF is stopped', async () => {
+      const pending = deferred<ConvertPdfResult>();
+      const { onConverted } = open(
+        { analyzePdf: vi.fn(async () => convertible()), convertPdf: () => pending.promise, cancelRun: vi.fn(async () => true) },
+        { set: vi.fn(async () => undefined) },
+      );
+      await screen.findByRole('button', { name: 'Convertir' });
+      fireEvent.click(keepBox());
+      fireEvent.click(screen.getByRole('button', { name: 'Convertir' }));
+      fireEvent.click(screen.getByRole('button', { name: /Arrêter/ }));
+      await act(async () => pending.resolve({ status: 'cancelled' }));
+
+      expect(screen.getByText('Rien n’a été modifié : aucun CBZ n’a été ajouté.')).toBeTruthy();
+      fireEvent.click(screen.getAllByRole('button', { name: 'Fermer' })[0]!);
+      expect(onConverted).not.toHaveBeenCalled();
+    });
   });
 
   it('refuses a PDF that is not a pure scan, with the message and how many pages are not images, and offers no conversion', async () => {

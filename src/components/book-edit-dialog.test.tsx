@@ -9,10 +9,11 @@ import { BookEditDialog } from './book-edit-dialog';
 
 vi.mock('@/components/book-cover', () => ({ BookCover: () => null }));
 vi.mock('@/components/convert-pdf-dialog', () => ({
-  ConvertPdfDialog: ({ onClose, onConverted }: { onClose: () => void; onConverted: () => void }) => (
+  ConvertPdfDialog: ({ onClose, onConverted }: { onClose: () => void; onConverted: (keptPdf: boolean) => void }) => (
     <div>
       <p>Fenêtre de conversion</p>
-      <button onClick={onConverted}>Terminé</button>
+      <button onClick={() => onConverted(false)}>Terminé</button>
+      <button onClick={() => onConverted(true)}>Terminé, PDF conservé</button>
       <button onClick={onClose}>Fermer la conversion</button>
     </div>
   ),
@@ -70,5 +71,19 @@ describe('"Convertir en CBZ…" in the edit window', () => {
     fireEvent.click(convertButton());
     fireEvent.click(screen.getByRole('button', { name: 'Terminé' }));
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('stays open, with its edits, when the conversion kept the PDF, and offers no second conversion', async () => {
+    const { onClose } = open('/organized/book.pdf');
+    await waitFor(() => expect(convertButton().disabled).toBe(false));
+    fireEvent.change(screen.getByLabelText('Titre'), { target: { value: 'Mon titre' } });
+
+    fireEvent.click(convertButton());
+    fireEvent.click(screen.getByRole('button', { name: 'Terminé, PDF conservé' }));
+
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByDisplayValue('Mon titre')).toBeTruthy();
+    expect(convertButton().disabled).toBe(true);
+    expect(screen.getByText('Le CBZ a été ajouté à votre bibliothèque : le PDF reste tel quel.')).toBeTruthy();
   });
 });

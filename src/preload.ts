@@ -132,8 +132,8 @@ export interface LibraryApi {
   pdfConversionStatus(id: string): Promise<PdfConversionStatus>;
   /** First step of converting a PDF book to a CBZ: reads the whole PDF in the decoder process and says whether every page is a scanned JPEG image that a CBZ can hold as it is (`convertible`, with the page count), or not (`unsupported`, with how many pages aren't). Writes nothing. Progress, page by page, goes over `onScanProgress`; `cancelRun()` stops it (`cancelled`). An error result when the book can't be converted (see `pdfConversionStatus()`), the PDF can't be read or another run on the files is in progress. */
   analyzePdf(id: string): Promise<AnalyzePdfResult>;
-  /** Second step: writes the PDF book `id` as a CBZ of the PDF's original JPEG images, byte for byte, beside it, once checked; the book keeps its id (progress, rating, tags, details and lists are kept for every user) and now points at the CBZ, and the PDF moves to `.deletedBySkeudenn` at the root of the organized folder. Progress, page by page, goes over `onScanProgress`; `cancelRun()` stops it before its next page (`cancelled`). On a stop or a failure the PDF and the book are left as they were. An error result when the PDF isn't a pure scan any more, or for the reasons of `analyzePdf()`. */
-  convertPdf(id: string): Promise<ConvertPdfResult>;
+  /** Second step: writes the PDF book `id` as a CBZ of the PDF's original JPEG images, byte for byte, beside it, once checked. Without `keepPdf` the book keeps its id (progress, rating, tags, details and lists are kept for every user) and now points at the CBZ, and the PDF moves to `.deletedBySkeudenn` at the root of the organized folder. With `keepPdf` the PDF and its book stay exactly as they are and the CBZ becomes a new book of the library (own id), carrying a copy of the PDF's details and credits and of every user's progress, rating, tags and dates, but in none of the reading lists; the PDF's cover and `.nfo` are copied beside it when the names differ, and the library shows the two as formats of one book. Only the boolean is sent, the book being named by its id. Progress, page by page, goes over `onScanProgress`; `cancelRun()` stops it before its next page (`cancelled`). On a stop or a failure the PDF and the book are left as they were and no new book is made. An error result when the PDF isn't a pure scan any more, or for the reasons of `analyzePdf()`. */
+  convertPdf(id: string, keepPdf: boolean): Promise<ConvertPdfResult>;
   /** Deletes for good everything in the `.deletedBySkeudenn` folder of the organized folder, one item at a time; progress goes over `onScanProgress`, and `cancelRun()` stops it. */
   emptyDeleted(): Promise<EmptyDeletedResult>;
   /** How many folders of the organized folder `cleanFolders()` would move: those holding no book, only `.nfo` files and cover images; an error when the organization is off or its folder unreachable. */
@@ -387,7 +387,7 @@ const api: SkeudennApi = {
     convertDeflate64: () => ipcRenderer.invoke('library:convert-deflate64'),
     pdfConversionStatus: (id) => ipcRenderer.invoke('library:pdf-conversion-status', id),
     analyzePdf: (id) => ipcRenderer.invoke('library:analyze-pdf', id),
-    convertPdf: (id) => ipcRenderer.invoke('library:convert-pdf', id),
+    convertPdf: (id, keepPdf) => ipcRenderer.invoke('library:convert-pdf', id, keepPdf),
     emptyDeleted: () => ipcRenderer.invoke('library:empty-deleted'),
     countOrphanFolders: () => ipcRenderer.invoke('library:count-orphan-folders'),
     cleanFolders: () => ipcRenderer.invoke('library:clean-folders'),
