@@ -4,7 +4,8 @@
  * @module
  */
 import { createCanvas } from '@napi-rs/canvas';
-import { deflateSync } from 'node:zlib';
+import { Readable } from 'node:stream';
+import { createDeflate, deflateSync } from 'node:zlib';
 import { PDFDocument, PDFName, type PDFRef } from 'pdf-lib';
 
 /** A real JPEG (three components), made by the canvas: `seed` changes its colour, so two pages differ. */
@@ -169,4 +170,27 @@ export async function buildPdf(
     context.trailerInfo.Encrypt = context.register(context.obj({ Filter: 'Standard', V: 1, R: 2 }));
   }
   return doc.save({ useObjectStreams: options.objectStreams ?? false });
+}
+
+/**
+ * A small, booby-trapped PDF: its one object stream (`/ObjStm`, Flate) is a few hundred kilobytes that inflate to
+ * `megabytes` MiB of NUL bytes (whitespace to a PDF parser). `pdf-lib` inflates object streams with no output cap, so
+ * loading it costs about that much memory and time, in external buffers a V8 heap limit doesn't count (ADR 0035). It
+ * is streamed through the compressor: the test that builds it never holds the inflated bytes.
+ */
+export async function hostileObjectStreamPdf(megabytes: number): Promise<Uint8Array> {
+  const zeros = Buffer.alloc(1024 * 1024);
+  const chunks = (function* () {
+    yield Buffer.from('10 0 null');
+    for (let i = 0; i < megabytes; i++) yield zeros;
+  })();
+  const deflated: Buffer[] = [];
+  for await (const chunk of Readable.from(chunks).pipe(createDeflate({ level: 9 }))) deflated.push(chunk as Buffer);
+  const stream = Buffer.concat(deflated);
+  return Buffer.concat([
+    Buffer.from('%PDF-1.5\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [] /Count 0 >>\nendobj\n'),
+    Buffer.from(`3 0 obj\n<< /Type /ObjStm /N 1 /First 5 /Length ${stream.length} /Filter /FlateDecode >>\nstream\n`),
+    stream,
+    Buffer.from('\nendstream\nendobj\ntrailer\n<< /Root 1 0 R /Size 4 >>\n%%EOF\n'),
+  ]);
 }

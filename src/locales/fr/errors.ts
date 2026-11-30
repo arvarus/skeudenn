@@ -61,6 +61,8 @@ const errors: Translation<typeof en> = {
   },
   pdfConversion: {
     unreadable: 'Ce PDF n’a pas pu être lu.',
+    memoryLimit: 'Ce PDF demande bien plus de mémoire que ne devrait un livre de cette taille : il a été arrêté et ne peut pas être converti.',
+    processFailed: 'Le PDF n’a pas pu être lu : le processus qui le lit s’est arrêté de façon inattendue (fichier endommagé ou mémoire insuffisante). Rien n’a été modifié.',
     unsupported: 'Skeudenn ne gère pas encore ce type de conversion de PDF.',
     pageTree: 'La structure des pages de ce PDF n’est pas fiable (pages manquantes, listées deux fois ou en boucle) : il ne peut pas être converti.',
     pageCountMismatch: 'Ce PDF compte {{found}} pages alors que la bibliothèque en connaît {{expected}} : il n’est pas converti, pour qu’aucune page ne soit perdue.',

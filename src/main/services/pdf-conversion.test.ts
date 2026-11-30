@@ -17,6 +17,7 @@ import { CbzArchive } from './cbz-archive';
 import * as cloudFiles from './cloud-files';
 import { createLibraryRunLock } from './library-organization';
 import { unorganizedIds } from './library-organizer';
+import type { PdfJobs } from '../pdf/pdf-runner';
 import { createPdfConverter, type PdfConversionDecoder } from './pdf-conversion';
 import { analyzePdf, convertPdfToCbz } from './pdf-converter';
 
@@ -48,21 +49,26 @@ describe('createPdfConverter', () => {
     await rm(root, { recursive: true, force: true });
   });
 
-  /** The real decoder functions, behind spies, so a test can watch the calls or change them. */
-  function setup(overrides: Partial<PdfConversionDecoder> = {}, lock = createLibraryRunLock()) {
+  /** The real PDF functions (run in-process here, the isolated process being tested in `src/main/pdf`), behind spies, so a test can watch the calls or change them. */
+  function setup(overrides: Partial<PdfConversionDecoder & PdfJobs> = {}, lock = createLibraryRunLock()) {
     const notify = vi.fn();
+    const { analyzePdf: analyze, convertPdf: convert, ...others } = overrides;
+    const jobs: PdfJobs = {
+      analyzePdf: vi.fn(
+        analyze ?? ((pdf, { signal, onProgress } = {}) =>
+          analyzePdf(pdf, { signal: signal ?? new AbortController().signal, progress: onProgress ?? (() => undefined) })),
+      ),
+      convertPdf: vi.fn(
+        convert ?? ((pdf, cbz, { signal, onProgress } = {}) =>
+          convertPdfToCbz(pdf, cbz, { signal: signal ?? new AbortController().signal, progress: onProgress ?? (() => undefined) })),
+      ),
+    };
     const decoder: PdfConversionDecoder = {
-      analyzePdf: vi.fn((pdf, { signal, onProgress }) =>
-        analyzePdf(pdf, { signal: signal ?? new AbortController().signal, progress: onProgress ?? (() => undefined) }),
-      ),
-      convertPdf: vi.fn((pdf, cbz, { signal, onProgress }) =>
-        convertPdfToCbz(pdf, cbz, { signal: signal ?? new AbortController().signal, progress: onProgress ?? (() => undefined) }),
-      ),
       removeThumbnail: vi.fn(async () => undefined),
       thumbnail: vi.fn(async () => null),
-      ...overrides,
+      ...others,
     };
-    return { converter: createPdfConverter(repo, settings, decoder, notify, lock), decoder, notify, lock };
+    return { converter: createPdfConverter(repo, settings, decoder, jobs, notify, lock), decoder, jobs, notify, lock };
   }
 
   async function addBook(relative: string, pages: TestPage[] = scanPages()): Promise<{ file: string; id: string }> {
@@ -248,11 +254,11 @@ describe('createPdfConverter', () => {
     it('picks another name when the CBZ already exists', async () => {
       const { id } = await addBook('book.pdf');
       await writeFile(join(root, 'book.cbz'), 'someone else');
-      const { converter, decoder } = setup();
+      const { converter, jobs } = setup();
 
       await converter.convert(id);
 
-      expect(decoder.convertPdf).toHaveBeenCalledWith(join(root, 'book.pdf'), join(root, 'book (2).cbz'), expect.anything());
+      expect(jobs.convertPdf).toHaveBeenCalledWith(join(root, 'book.pdf'), join(root, 'book (2).cbz'), expect.anything());
       expect(repo.get(id)!.path).toBe(join(root, 'book (2).cbz'));
       expect(await readFile(join(root, 'book.cbz'), 'utf8')).toBe('someone else');
     });
@@ -306,6 +312,25 @@ describe('createPdfConverter', () => {
       expect(await readdir(root)).toEqual(['book.pdf']);
       expect(notify).not.toHaveBeenCalled();
       expect(lock.tryStart('convert')).not.toBeNull();
+    });
+
+    // The PDF process is killed where it stands on a stop: it may have left its temporary file, or a CBZ it had just published.
+    it.each([
+      ['its temporary file', (cbz: string) => `${cbz}.converting.tmp`],
+      ['a CBZ it had just published', (cbz: string) => cbz],
+    ])('removes %s when the process is killed', async (_name, leftover) => {
+      const { file, id } = await addBook('book.pdf');
+      const { converter, notify } = setup({
+        convertPdf: async (_pdf, cbz) => {
+          await writeFile(leftover(cbz), 'half');
+          return { status: 'cancelled' };
+        },
+      });
+
+      expect(await converter.convert(id)).toEqual({ status: 'cancelled' });
+      expect(repo.get(id)!.path).toBe(file);
+      expect(await readdir(root)).toEqual(['book.pdf']);
+      expect(notify).not.toHaveBeenCalled();
     });
 
     it('leaves the book as it was when the PDF turns out not to be a pure scan', async () => {
@@ -375,13 +400,13 @@ describe('createPdfConverter', () => {
     it('refuses a book that can not be converted, and while another run holds the lock', async () => {
       const { id } = await addBook('book.pdf');
       settings.set('libraryOrganization', 'off');
-      const { converter, decoder, lock } = setup();
+      const { converter, jobs, lock } = setup();
 
       expect(await converter.convert(id)).toMatchObject({ status: 'error' });
       settings.set('libraryOrganization', 'always');
       lock.tryStart('organize');
       expect(await converter.convert(id)).toEqual({ status: 'error', message: lock.busyMessage() });
-      expect(decoder.convertPdf).not.toHaveBeenCalled();
+      expect(jobs.convertPdf).not.toHaveBeenCalled();
     });
 
     describe('keeping the PDF', () => {
@@ -583,13 +608,13 @@ describe('createPdfConverter', () => {
 
       it('is refused for a book that can not be converted, and while another run holds the lock', async () => {
         const { id } = await addBook('book.pdf');
-        const { converter, decoder, lock } = setup();
+        const { converter, jobs, lock } = setup();
         lock.tryStart('organize');
         expect(await converter.convert(id, true)).toEqual({ status: 'error', message: lock.busyMessage() });
         lock.end();
         settings.set('libraryOrganization', 'off');
         expect(await converter.convert(id, true)).toMatchObject({ status: 'error' });
-        expect(decoder.convertPdf).not.toHaveBeenCalled();
+        expect(jobs.convertPdf).not.toHaveBeenCalled();
         expect(repo.list()).toHaveLength(1);
       });
 
@@ -632,16 +657,41 @@ describe('createPdfConverter', () => {
       });
     });
 
+    describe.for(FOLDER_LINK_KINDS)('with a subfolder of the organized folder that is a link (%s) to a folder outside', (kind) => {
+      it('says the book is outside the organized folder and converts nothing', async ({ skip }) => {
+        const outside = await mkdtemp(join(tmpdir(), 'skeudenn-pdf-conversion-linked-'));
+        try {
+          await linkFolderOrSkip(outside, join(root, 'Serie'), kind, skip);
+          // The book is where the library says (`Serie/book.pdf`, inside the organized folder in name) but in fact beyond it.
+          const file = join(root, 'Serie', 'book.pdf');
+          const content = await buildPdf(scanPages());
+          await writeFile(file, content);
+          repo.register(file, 'book', 3, 3, content.length);
+          const id = repo.idOfPath(file)!;
+          const { converter, jobs } = setup();
+
+          expect(await converter.status(id)).toEqual({ status: 'unavailable', reason: 'outsideOrganizedFolder' });
+          expect(await converter.convert(id)).toMatchObject({ status: 'error' });
+          expect(await converter.analyze(id)).toMatchObject({ status: 'error' });
+          expect(jobs.convertPdf).not.toHaveBeenCalled();
+          expect(jobs.analyzePdf).not.toHaveBeenCalled();
+          expect(await readdir(outside)).toEqual(['book.pdf']);
+        } finally {
+          await rm(outside, { recursive: true, force: true });
+        }
+      });
+    });
+
     describe.for(FOLDER_LINK_KINDS)('with a .deletedBySkeudenn that is a link (%s) to a folder outside', (kind) => {
       it('converts nothing: the book fails and stays a PDF', async ({ skip }) => {
         const outside = await mkdtemp(join(tmpdir(), 'skeudenn-pdf-conversion-outside-'));
         try {
           await linkFolderOrSkip(outside, join(root, DELETED_BY_SKEUDENN_FOLDER), kind, skip);
           const { file, id } = await addBook('Serie/book.pdf');
-          const { converter, decoder } = setup();
+          const { converter, jobs } = setup();
 
           expect(await converter.convert(id)).toMatchObject({ status: 'error' });
-          expect(decoder.convertPdf).not.toHaveBeenCalled();
+          expect(jobs.convertPdf).not.toHaveBeenCalled();
           expect(repo.get(id)!.path).toBe(file);
           expect(await readdir(join(root, 'Serie'))).toEqual(['book.pdf']);
           expect(await readdir(outside)).toEqual([]);

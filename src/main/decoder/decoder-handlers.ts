@@ -8,18 +8,12 @@ import { listJunkEntries, removeEntries } from '../services/cbz-cleaner';
 import { comicFormat } from '../../shared/comic';
 import { ComicService, openArchive } from '../services/comic-service';
 import { measureArchive } from '../services/image-stats';
-import { analyzePdf, convertPdfToCbz } from '../services/pdf-converter';
 import { ThumbnailCache } from '../services/thumbnail-cache';
-import type { CallContext, DecoderMethod, DecoderMethods, StreamedMethod } from './protocol';
+import type { DecoderMethod, DecoderMethods } from './protocol';
 
-/**
- * One implementation per `DecoderMethods` call, each resolving to what the call returns. The ones that run long
- * ({@link StreamedMethod}) get a {@link CallContext} first, to report their progress and see when they are stopped.
- */
+/** One implementation per `DecoderMethods` call, each resolving to what the call returns. */
 export type DecoderHandlers = {
-  [M in Exclude<DecoderMethod, StreamedMethod>]: (...args: Parameters<DecoderMethods[M]>) => Promise<ReturnType<DecoderMethods[M]>>;
-} & {
-  [M in StreamedMethod]: (context: CallContext, ...args: Parameters<DecoderMethods[M]>) => Promise<ReturnType<DecoderMethods[M]>>;
+  [M in DecoderMethod]: (...args: Parameters<DecoderMethods[M]>) => Promise<ReturnType<DecoderMethods[M]>>;
 };
 
 /** Builds the handlers around one `ComicService` (the open archives) and one `ThumbnailCache`. */
@@ -58,8 +52,6 @@ export function createDecoderHandlers(
     listJunk: (filePath) => (comicFormat(filePath) === 'CBZ' ? listJunkEntries(filePath) : Promise.resolve(null)),
     cleanArchive: (filePath, names) => removeEntries(filePath, names),
     convertCbr: (cbrPath, cbzPath) => convertCbrToCbz(cbrPath, cbzPath),
-    analyzePdf: (context, filePath) => analyzePdf(filePath, context),
-    convertPdf: (context, pdfPath, cbzPath) => convertPdfToCbz(pdfPath, cbzPath, context),
     hasDeflate64: (filePath) => (comicFormat(filePath) === 'CBZ' ? hasDeflate64(filePath) : Promise.resolve(false)),
     convertDeflate64: (filePath) => convertDeflate64(filePath),
     thumbnail: (filePath, archiveId, cachedOnly) =>

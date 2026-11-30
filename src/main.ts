@@ -7,6 +7,8 @@ import started from 'electron-squirrel-startup';
 import { applyAppMenu } from './main/app-menu';
 import { DecoderClient } from './main/decoder/decoder-client';
 import { spawnDecoderProcess } from './main/decoder/spawn-decoder';
+import { createPdfJobs, createPdfRunner } from './main/pdf/pdf-runner';
+import { spawnPdfProcess } from './main/pdf/spawn-pdf-process';
 import { AchievementRepository } from './main/db/achievement-repository';
 import { createBackup, isBackupDue } from './main/db/backup-service';
 import { databaseLocation, openDatabase } from './main/db/database';
@@ -206,7 +208,8 @@ app.whenReady().then(() => {
     cleaner: createLibraryCleaner(libraryRepo, decoder, broadcastDataChange, organizer.lock),
     converter: cbrConverter,
     deflate64: createDeflate64Converter(libraryRepo, decoder, broadcastDataChange, organizer.lock),
-    pdfConverter: createPdfConverter(libraryRepo, settingsRepo, decoder, broadcastDataChange, organizer.lock),
+    // The PDF is read in a process of its own per run (pdf-process.cjs, ADR 0035), not by the decoder: a booby-trapped file can only end that run.
+    pdfConverter: createPdfConverter(libraryRepo, settingsRepo, decoder, createPdfJobs(createPdfRunner(spawnPdfProcess)), broadcastDataChange, organizer.lock),
     folderCleaner: createFolderCleaner(settingsRepo, organizer.lock),
     remover: createLibraryRemover(libraryRepo, settingsRepo, decoder, broadcastDataChange, organizer.lock, {
       trash: (filePath) => shell.trashItem(filePath),

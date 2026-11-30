@@ -8,7 +8,7 @@
  * @module
  */
 import { constants } from 'node:fs';
-import { copyFile, lstat, stat } from 'node:fs/promises';
+import { copyFile, lstat, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 
 import { comicFormat } from '../../shared/comic';
@@ -22,25 +22,21 @@ import type {
   ScanProgress,
 } from '../../shared/library';
 import { pdfConversionUnavailableMessage } from '../../shared/pdf-conversion';
-import type { StreamedCallOptions } from '../decoder/protocol';
 import type { LibraryRepository } from '../db/library-repository';
 import type { SettingsRepository } from '../db/settings-repository';
 import { isInside } from '../path-containment';
+import type { PdfJobs } from '../pdf/pdf-runner';
+import { convertingTemporaryPath } from '../pdf/protocol';
 import { isOnlineOnly } from './cloud-files';
 import { coverSidecarPath } from './cover-sidecar';
 import { moveFile } from './library-organizer';
 import type { LibraryNotifier, LibraryRunLock } from './library-organization';
 import { nfoPathFor } from './nfo';
 import { firstFreeName, isDirectory, markParked, requireTrashFolder } from './organized-folder';
-import type { PdfAnalysis, PdfConversion } from './pdf-converter';
 import { removeWithRetry } from './retry-remove';
 
-/** The part of the decoder process the conversion calls. */
+/** The part of the decoder process the conversion calls (the PDF itself is read by the PDF process, see `PdfJobs`). */
 export interface PdfConversionDecoder {
-  /** Says whether a PDF is a pure scan that can be copied page by page; progress and stop through `options`. */
-  analyzePdf(pdfPath: string, options: StreamedCallOptions): Promise<PdfAnalysis>;
-  /** Writes a scanned PDF as a CBZ, checked before it appears; progress and stop through `options`. */
-  convertPdf(pdfPath: string, cbzPath: string, options: StreamedCallOptions): Promise<PdfConversion>;
   /** Deletes a book's cached thumbnail. */
   removeThumbnail(filePath: string): Promise<void>;
   /** A book's cover thumbnail, generated when missing (here, to have the CBZ's ready). */
@@ -75,6 +71,16 @@ function pageCountDiffers(recorded: number, found: number): boolean {
   return recorded > 0 && recorded !== found;
 }
 
+/** Whether `directory`, with its links followed, is the organized folder (itself followed) or inside it; false when either can't be resolved. */
+async function realFolderIsInside(root: string, directory: string): Promise<boolean> {
+  try {
+    const [realRoot, realDirectory] = await Promise.all([realpath(root), realpath(directory)]);
+    return realDirectory === realRoot || isInside(realRoot, realDirectory);
+  } catch {
+    return false;
+  }
+}
+
 /** Copies a sidecar of the PDF (its cover, its `.nfo`) to the CBZ's name: a regular file only, never over one that is there. Best effort. */
 async function copySidecar(from: string, to: string): Promise<void> {
   try {
@@ -85,11 +91,15 @@ async function copySidecar(from: string, to: string): Promise<void> {
   }
 }
 
-/** Builds the converter around the library and the decoder; `lock` is the one shared with the other runs over the files. */
+/**
+ * Builds the converter around the library, the decoder (covers) and the PDF jobs (the reading of the PDF, in a process
+ * of its own: ADR 0035); `lock` is the one shared with the other runs over the files.
+ */
 export function createPdfConverter(
   repo: LibraryRepository,
   settings: SettingsRepository,
   decoder: PdfConversionDecoder,
+  jobs: PdfJobs,
   notify: LibraryNotifier,
   lock: LibraryRunLock,
 ): PdfConverter {
@@ -102,6 +112,10 @@ export function createPdfConverter(
     if (mode === 'off' || root === '') return { reason: 'organizationOff' };
     if (!(await isDirectory(root))) return { reason: 'folderUnreachable' };
     if (!isInside(root, entry.path)) return { reason: 'outsideOrganizedFolder' };
+    // The path is inside the folder in name; the folder it is in must be inside it in fact (a subfolder that is a link or a
+    // junction to elsewhere would have the CBZ written, and the PDF moved out of the library, beyond the organized folder).
+    // The CBZ goes in that same folder.
+    if (!(await realFolderIsInside(root, path.dirname(entry.path)))) return { reason: 'outsideOrganizedFolder' };
     if (!(await stat(entry.path).then((info) => info.isFile(), () => false))) return { reason: 'fileMissing' };
     // A placeholder of a cloud drive would be downloaded whole by reading it.
     if (await isOnlineOnly(entry.path)) return { reason: 'cloudPlaceholder' };
@@ -124,7 +138,7 @@ export function createPdfConverter(
       try {
         const checked = await check(id);
         if ('reason' in checked) return { status: 'error', message: pdfConversionUnavailableMessage(checked.reason) };
-        const analysis = await decoder.analyzePdf(checked.from, { signal, onProgress: follow(checked.from, onProgress) });
+        const analysis = await jobs.analyzePdf(checked.from, { signal, onProgress: follow(checked.from, onProgress) });
         // The pages the library recorded (read by the reader's own PDF library) must be those that would be copied.
         if (analysis.status === 'convertible' && pageCountDiffers(checked.pageCount, analysis.pageCount)) {
           return { status: 'error', message: t('errors:pdfConversion.pageCountMismatch', { found: analysis.pageCount, expected: checked.pageCount }) };
@@ -156,8 +170,13 @@ export function createPdfConverter(
         // Kept, the PDF goes nowhere: no trash is needed.
         const trash = keepPdf ? null : await requireTrashFolder(checked.root);
         to = await firstFreeName(path.dirname(from), stem, '.cbz', (candidate) => !repo.hasPath(candidate));
-        const result = await decoder.convertPdf(from, to, { signal, onProgress: follow(from, onProgress) });
-        if (result.status === 'cancelled') return { status: 'cancelled' };
+        const result = await jobs.convertPdf(from, to, { signal, onProgress: follow(from, onProgress) });
+        if (result.status === 'cancelled') {
+          // The process was killed where it stood: what it had made goes, a CBZ it had just published included (it was never an entry).
+          await removeWithRetry(to);
+          await removeWithRetry(convertingTemporaryPath(to));
+          return { status: 'cancelled' };
+        }
         if (result.status === 'unsupported') return { status: 'error', message: t('errors:pdfConversion.unsupported') };
         if (pageCountDiffers(checked.pageCount, result.pageCount)) {
           throw new Error(t('errors:pdfConversion.pageCountMismatch', { found: result.pageCount, expected: checked.pageCount }));
@@ -215,8 +234,8 @@ export function createPdfConverter(
           }
           if (to) {
             await removeWithRetry(to);
-            // A decoder killed mid-way couldn't remove its own temporary file.
-            await removeWithRetry(`${to}.converting.tmp`);
+            // A process killed mid-way couldn't remove its own temporary file.
+            await removeWithRetry(convertingTemporaryPath(to));
           }
         }
         const failure = t('errors:pdfConversion.failed', { message: errorText(error) });

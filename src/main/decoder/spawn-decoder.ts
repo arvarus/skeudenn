@@ -6,7 +6,7 @@ import { MessageChannelMain, utilityProcess } from 'electron';
 import path from 'node:path';
 
 import type { DecoderChannel } from './decoder-client';
-import type { DecoderOutbound } from './protocol';
+import type { DecoderResponse } from './protocol';
 
 /** Forks `decoder-worker.cjs` (next to the main bundle) and returns the main side of its port. */
 export function spawnDecoderProcess(): DecoderChannel {
@@ -18,7 +18,7 @@ export function spawnDecoderProcess(): DecoderChannel {
   port1.start();
   return {
     post: (message) => port1.postMessage(message),
-    onResponse: (listener) => port1.on('message', ({ data }) => listener(data as DecoderOutbound)),
+    onResponse: (listener) => port1.on('message', ({ data }) => listener(data as DecoderResponse)),
     onExit: (listener) => {
       child.once('exit', listener);
     },

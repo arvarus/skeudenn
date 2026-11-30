@@ -2,7 +2,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { applyLanguage } from '../../shared/i18n';
 import { DecoderClient, type DecoderChannel } from './decoder-client';
-import type { DecoderInbound, DecoderOutbound } from './protocol';
+import type { DecoderInbound, DecoderResponse } from './protocol';
 
 // The user-facing messages are checked in French; English is the interface's default.
 beforeAll(() => applyLanguage('fr'));
@@ -11,16 +11,16 @@ beforeAll(() => applyLanguage('fr'));
 class FakeChannel implements DecoderChannel {
   readonly received: DecoderInbound[] = [];
   killed = false;
-  private respond: (response: DecoderOutbound) => void = () => undefined;
+  private respond: (response: DecoderResponse) => void = () => undefined;
   private exit: () => void = () => undefined;
 
-  constructor(private readonly reply: (message: DecoderInbound, send: (r: DecoderOutbound) => void) => void) {}
+  constructor(private readonly reply: (message: DecoderInbound, send: (r: DecoderResponse) => void) => void) {}
 
   post(message: DecoderInbound): void {
     this.received.push(message);
     this.reply(message, (response) => this.respond(response));
   }
-  onResponse(listener: (response: DecoderOutbound) => void): void {
+  onResponse(listener: (response: DecoderResponse) => void): void {
     this.respond = listener;
   }
   onExit(listener: () => void): void {
@@ -34,7 +34,7 @@ class FakeChannel implements DecoderChannel {
   }
 }
 
-const echo = (message: DecoderInbound, send: (r: DecoderOutbound) => void): void => {
+const echo = (message: DecoderInbound, send: (r: DecoderResponse) => void): void => {
   if (message.type === 'request') {
     send({ type: 'response', id: message.id, ok: true, result: { path: message.args[0] } });
   }
@@ -201,103 +201,6 @@ describe('DecoderClient', () => {
       await vi.advanceTimersByTimeAsync(5000);
 
       expect(channel.killed).toBe(false);
-    });
-  });
-
-  describe('streamed calls', () => {
-    afterEach(() => vi.useRealTimers());
-
-    /** A process that holds the call `analyzePdf` until the test lets it go. */
-    function streamingChannel() {
-      let request: DecoderInbound | undefined;
-      let reply: (r: DecoderOutbound) => void = () => undefined;
-      const channel = new FakeChannel((message, send) => {
-        reply = send;
-        if (message.type === 'request') request = message;
-      });
-      return {
-        channel,
-        progress: (processed: number, total: number) =>
-          reply({ type: 'progress', id: (request as { id: number }).id, processed, total }),
-        answer: (result: unknown) => reply({ type: 'response', id: (request as { id: number }).id, ok: true, result }),
-      };
-    }
-
-    it('hands the progress of the call to its listener, then resolves with the answer', async () => {
-      const { channel, progress, answer } = streamingChannel();
-      const client = new DecoderClient(() => channel, '/cache');
-      const onProgress = vi.fn();
-
-      const analysis = client.analyzePdf('/a.pdf', { onProgress });
-      progress(1, 3);
-      progress(2, 3);
-      answer({ status: 'convertible', pageCount: 3 });
-
-      await expect(analysis).resolves.toEqual({ status: 'convertible', pageCount: 3 });
-      expect(onProgress.mock.calls).toEqual([[1, 3], [2, 3]]);
-      expect(channel.received[1]).toMatchObject({ type: 'request', method: 'analyzePdf', args: ['/a.pdf'] });
-    });
-
-    it('does not time them out like the calls that open a file', async () => {
-      vi.useFakeTimers();
-      const { channel, answer } = streamingChannel();
-      const client = new DecoderClient(() => channel, '/cache', 1000);
-
-      const analysis = client.convertPdf('/a.pdf', '/a.cbz');
-      await vi.advanceTimersByTimeAsync(600_000);
-      expect(channel.killed).toBe(false);
-      answer({ status: 'ok', pageCount: 1, fileCount: 1 });
-      await expect(analysis).resolves.toMatchObject({ status: 'ok' });
-    });
-
-    it('asks the process to stop the call when its signal is aborted, and waits for its answer', async () => {
-      const { channel, answer } = streamingChannel();
-      const client = new DecoderClient(() => channel, '/cache');
-      const controller = new AbortController();
-
-      const analysis = client.analyzePdf('/a.pdf', { signal: controller.signal });
-      controller.abort();
-      const request = channel.received[1] as { id: number };
-      expect(channel.received[2]).toEqual({ type: 'cancel', id: request.id });
-
-      answer({ status: 'cancelled' });
-      await expect(analysis).resolves.toEqual({ status: 'cancelled' });
-      expect(channel.killed).toBe(false);
-    });
-
-    it('stops at once when the signal is already aborted', async () => {
-      const { channel, answer } = streamingChannel();
-      const client = new DecoderClient(() => channel, '/cache');
-      const analysis = client.analyzePdf('/a.pdf', { signal: AbortSignal.abort() });
-      expect(channel.received[2]).toMatchObject({ type: 'cancel' });
-      answer({ status: 'cancelled' });
-      await expect(analysis).resolves.toEqual({ status: 'cancelled' });
-    });
-
-    it('stops listening for the abort once the call is over', async () => {
-      const { channel, answer } = streamingChannel();
-      const client = new DecoderClient(() => channel, '/cache');
-      const controller = new AbortController();
-      const analysis = client.analyzePdf('/a.pdf', { signal: controller.signal });
-      answer({ status: 'convertible', pageCount: 1 });
-      await analysis;
-
-      controller.abort();
-      expect(channel.received.some((message) => message.type === 'cancel')).toBe(false);
-    });
-
-    it('abandons the process when a stopped call does not answer', async () => {
-      vi.useFakeTimers();
-      const { channel } = streamingChannel();
-      const client = new DecoderClient(() => channel, '/cache');
-      const controller = new AbortController();
-
-      const analysis = client.analyzePdf('/a.pdf', { signal: controller.signal });
-      const result = expect(analysis).rejects.toThrow('trop de temps');
-      controller.abort();
-      await vi.advanceTimersByTimeAsync(20_000);
-      await result;
-      expect(channel.killed).toBe(true);
     });
   });
 });

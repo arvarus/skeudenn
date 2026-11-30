@@ -6,7 +6,6 @@ import type { ArchiveInfo, ComicPage } from '../../shared/comic';
 import type { ConvertedArchive } from '../services/cbr-converter';
 import type { Deflate64Converted } from '../services/cbz-deflate64';
 import type { CleanedArchive, JunkEntry } from '../services/cbz-cleaner';
-import type { PdfAnalysis, PdfConversion } from '../services/pdf-converter';
 import { currentLanguage, t, type Language } from '../../shared/i18n';
 import type {
   ArchiveSummary,
@@ -14,19 +13,17 @@ import type {
   DecoderInbound,
   DecoderMethod,
   DecoderMethods,
-  DecoderOutbound,
   DecoderRequest,
   PageSizeAverage,
-  StreamedCallOptions,
-  StreamedMethod,
+  DecoderResponse,
 } from './protocol';
 
 /** A running decoder process, as the client sees it: Electron's `utilityProcess` in the app, a fake in tests. */
 export interface DecoderChannel {
   /** Sends a message to the process. */
   post(message: DecoderInbound): void;
-  /** Registers the receiver of the process's answers and progress messages (once, right after spawning). */
-  onResponse(listener: (message: DecoderOutbound) => void): void;
+  /** Registers the receiver of the process's answers (once, right after spawning). */
+  onResponse(listener: (message: DecoderResponse) => void): void;
   /** Registers what runs when the process is gone, crashed or killed (once, right after spawning). */
   onExit(listener: () => void): void;
   /** Stops the process. */
@@ -37,21 +34,10 @@ interface Pending {
   resolve: (result: never) => void;
   reject: (error: Error) => void;
   timer?: ReturnType<typeof setTimeout>;
-  /** Receives the progress of a streamed call. */
-  onProgress?: (processed: number, total: number) => void;
-  /** Stops listening for the abort of a streamed call. */
-  unlisten?: () => void;
 }
-
 
 /** How long the calls that open a file may take before the decoder process is abandoned (ADR 0018). */
 const OPEN_TIMEOUT_MS = 60_000;
-
-/**
- * How long a streamed call that was asked to stop may take to answer before the decoder process is abandoned:
- * the call checks its stop between two items, a file that keeps it inside one would otherwise never end.
- */
-const CANCEL_GRACE_MS = 15_000;
 
 /** The calls bounded by a timeout: the ones that parse a whole file on untrusted input. */
 const TIMED_METHODS: ReadonlySet<DecoderMethod> = new Set<DecoderMethod>(['open', 'inspect', 'measure', 'listJunk']);
@@ -113,19 +99,6 @@ export class DecoderClient {
   /** Writes a CBR as a CBZ; see `DecoderMethods.convertCbr`. Not timed: a large archive may take long. */
   convertCbr(cbrPath: string, cbzPath: string): Promise<ConvertedArchive> {
     return this.call('convertCbr', cbrPath, cbzPath);
-  }
-
-  /**
-   * Whether a PDF is a pure scan whose page images can be copied as they are; see `DecoderMethods.analyzePdf`. Not timed
-   * (a large scan takes long): `options.signal` stops it, and a decoder that doesn't answer a stop within a few seconds is abandoned.
-   */
-  analyzePdf(filePath: string, options?: StreamedCallOptions): Promise<PdfAnalysis> {
-    return this.callStreamed('analyzePdf', options, filePath);
-  }
-
-  /** Writes a scanned PDF as a CBZ of its own images; see `DecoderMethods.convertPdf`. Not timed, stopped like `analyzePdf()`. */
-  convertPdf(pdfPath: string, cbzPath: string, options?: StreamedCallOptions): Promise<PdfConversion> {
-    return this.callStreamed('convertPdf', options, pdfPath, cbzPath);
   }
 
   /** Whether a CBZ uses Deflate64; see `DecoderMethods.hasDeflate64`. */
@@ -194,45 +167,15 @@ export class DecoderClient {
     method: M,
     ...args: Parameters<DecoderMethods[M]>
   ): Promise<Awaited<ReturnType<DecoderMethods[M]>>> {
-    return this.send(method, args);
-  }
-
-  /** A call that reports progress and can be stopped: not timed, but a stop unanswered for `CANCEL_GRACE_MS` abandons the process. */
-  private callStreamed<M extends StreamedMethod>(
-    method: M,
-    options: StreamedCallOptions | undefined,
-    ...args: Parameters<DecoderMethods[M]>
-  ): Promise<Awaited<ReturnType<DecoderMethods[M]>>> {
-    return this.send(method, args, options);
-  }
-
-  private send<M extends DecoderMethod>(
-    method: M,
-    args: Parameters<DecoderMethods[M]>,
-    streamed?: StreamedCallOptions,
-  ): Promise<Awaited<ReturnType<DecoderMethods[M]>>> {
     const channel = this.ensureChannel();
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
-      const pending: Pending = { resolve: resolve as Pending['resolve'], reject, onProgress: streamed?.onProgress };
+      const pending: Pending = { resolve: resolve as Pending['resolve'], reject };
       if (TIMED_METHODS.has(method)) {
         pending.timer = setTimeout(() => this.abandon(channel, id), this.timeoutMs);
       }
       this.pending.set(id, pending);
       channel.post({ type: 'request', id, method, args } as DecoderRequest);
-      const signal = streamed?.signal;
-      if (signal) {
-        const stop = () => {
-          channel.post({ type: 'cancel', id });
-          pending.timer = setTimeout(() => this.abandon(channel, id), CANCEL_GRACE_MS);
-        };
-        if (signal.aborted) {
-          stop();
-        } else {
-          signal.addEventListener('abort', stop, { once: true });
-          pending.unlisten = () => signal.removeEventListener('abort', stop);
-        }
-      }
     });
   }
 
@@ -248,18 +191,13 @@ export class DecoderClient {
     return channel;
   }
 
-  private settle(response: DecoderOutbound): void {
+  private settle(response: DecoderResponse): void {
     const pending = this.pending.get(response.id);
     if (!pending) {
       return;
     }
-    if (response.type === 'progress') {
-      pending.onProgress?.(response.processed, response.total);
-      return;
-    }
     this.pending.delete(response.id);
     clearTimeout(pending.timer);
-    pending.unlisten?.();
     if (response.ok) {
       pending.resolve(response.result as never);
     } else {
@@ -284,7 +222,6 @@ export class DecoderClient {
     const hung = this.pending.get(id);
     this.pending.delete(id);
     clearTimeout(hung?.timer);
-    hung?.unlisten?.();
     hung?.reject(new Error(t('errors:decoder.timeout')));
     this.rejectAll(t('errors:decoder.crashed'));
     channel.kill();
@@ -293,9 +230,8 @@ export class DecoderClient {
   private rejectAll(message: string): void {
     const pending = [...this.pending.values()];
     this.pending.clear();
-    for (const { reject, timer, unlisten } of pending) {
+    for (const { reject, timer } of pending) {
       clearTimeout(timer);
-      unlisten?.();
       reject(new Error(message));
     }
   }
