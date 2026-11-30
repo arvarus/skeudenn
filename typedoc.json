@@ -7,6 +7,8 @@
     "src/main/db/*.ts",
     "src/main/services/*.ts",
     "src/main/decoder/protocol.ts",
+    "src/main/pdf/protocol.ts",
+    "src/main/pdf/pdf-runner.ts",
     "src/lib/*.ts",
     "src/hooks/*.ts"
   ],

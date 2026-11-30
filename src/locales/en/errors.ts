@@ -60,6 +60,8 @@ export default {
   },
   pdfConversion: {
     unreadable: 'This PDF could not be read.',
+    memoryLimit: 'This PDF needs far more memory than a book of its size should: it was stopped and can’t be converted.',
+    processFailed: 'The PDF could not be read: the process that reads it stopped unexpectedly (a damaged file or too little memory). Nothing was changed.',
     unsupported: 'Skeudenn doesn’t handle this type of PDF conversion yet.',
     pageTree: 'The page structure of this PDF is not reliable (pages missing from it, listed twice or looping): it can’t be converted.',
     pageCountMismatch: 'This PDF has {{found}} pages but the library knows {{expected}}: it is not converted, so that no page is lost.',
