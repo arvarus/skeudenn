@@ -2,6 +2,14 @@
 
 All notable changes to this project are documented here. This file is maintained by [release-please](https://github.com/googleapis/release-please) from the [Conventional Commits](https://www.conventionalcommits.org/) merged into `master`: don't edit released entries by hand. New versions are inserted above the previous ones.
 
+## [1.0.1](https://github.com/arvarus/skeudenn/compare/v1.0.0...v1.0.1) (2026-12-19)
+
+
+### Bug Fixes
+
+* **ci:** accept Dependabot's capitalized PR titles in commitlint ([#352](https://github.com/arvarus/skeudenn/issues/352)) ([60acd94](https://github.com/arvarus/skeudenn/commit/60acd9449f7bcb6becca6e360f0b0acd18fdc0c6))
+* **settings:** allow removing the unlinked folders ([#349](https://github.com/arvarus/skeudenn/issues/349)) ([430314f](https://github.com/arvarus/skeudenn/commit/430314fac21aaa2fa1eea402d1d9178ad58c36c3))
+
 ## [1.0.0](https://github.com/arvarus/skeudenn/compare/v0.27.0...v1.0.0) (2026-11-30)
 
 
