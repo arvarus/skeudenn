@@ -72,8 +72,9 @@ const settings: Translation<typeof en> = {
     removeFolder: 'Oublier ce dossier',
     unlinkedFolders: 'Dossiers à localiser',
     unlinkedHint:
-      'La bibliothèque enregistre ses BD relativement à leur dossier, pour pouvoir s’ouvrir depuis un autre ordinateur ou un autre chemin. Ces dossiers ont été ajoutés ailleurs : indiquez où se trouve chacun sur cet ordinateur pour ouvrir ses BD.',
+      'La bibliothèque enregistre ses BD relativement à leur dossier, pour pouvoir s’ouvrir depuis un autre ordinateur ou un autre chemin. Ces dossiers ont été ajoutés ailleurs : indiquez où se trouve chacun sur cet ordinateur pour ouvrir ses BD, ou retirez de la liste un dossier dont vous n’avez plus besoin (ses BD restent dans la bibliothèque).',
     relinkFolder: 'Localiser ce dossier…',
+    removeUnlinkedFolder: 'Retirer ce dossier de la liste',
     resync: 'Resynchronisation',
     resyncHint: 'Ajoute les nouvelles BD trouvées dans vos dossiers (Paramètres › Bibliothèque) et retire de la bibliothèque celles dont le fichier n’existe plus, y compris les fichiers ajoutés un par un (avec leur progression, note, étiquettes et place dans les listes de lecture). Les fichiers de BD ne sont jamais touchés (un fichier .nfo manquant est écrit à côté de chaque BD), et un dossier ou répertoire illisible (disque débranché) est ignoré.',
     resyncRunning: 'Resynchronisation…',

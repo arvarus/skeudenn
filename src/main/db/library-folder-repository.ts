@@ -85,9 +85,20 @@ export class LibraryFolderRepository {
     });
   }
 
-  /** The folders (watched or forgotten) that books refer to and that have no path on this machine. */
+  /**
+   * The folders the active user watches that have no path on this machine, in the order they were added.
+   * Scoped like `list()`: a folder the user stopped watching (`removeById()`, `remove()`) is no longer
+   * offered, whatever other users do.
+   */
   unlinked(): UnlinkedFolder[] {
-    return this.rows().filter((row) => this.roots.get(row.id) === undefined);
+    const watched = new Set(
+      (
+        this.db
+          .prepare('SELECT folder_id FROM user_library_folders WHERE user_id = ?')
+          .all(this.userId()) as { folder_id: string }[]
+      ).map((row) => row.folder_id),
+    );
+    return this.rows().filter((row) => watched.has(row.id) && this.roots.get(row.id) === undefined);
   }
 
   /** Says where an unlinked folder is on this machine. False when `id` is not a known folder. */
@@ -137,5 +148,18 @@ export class LibraryFolderRepository {
           .run(this.userId(), row.id);
       }
     }
+  }
+
+  /**
+   * Stops watching a folder for the active user, by its id (the way `relink()` names one, since an
+   * unlinked folder has no path here). Like `remove()`, the folder record and its comics stay: stored
+   * paths are relative to it and other users may watch it. False when the user wasn't watching `id`
+   * (unknown folder, or already forgotten).
+   */
+  removeById(id: string): boolean {
+    const { changes } = this.db
+      .prepare('DELETE FROM user_library_folders WHERE user_id = ? AND folder_id = ?')
+      .run(this.userId(), id);
+    return Number(changes) > 0;
   }
 }

@@ -99,4 +99,49 @@ describe('LibraryFolderRepository roots', () => {
     expect(other.list()).toEqual([abs('/mnt/share/comics')]);
     expect(other.relink('unknown', abs('/x'))).toBe(false);
   });
+
+  it('removes an unlinked folder by id for the active user only, keeping the folder and the comics', () => {
+    const { db, a, b } = shared();
+    let user = 'anna';
+    new LibraryFolderRepository(db, a, () => user).add(abs('/home/anna/comics'));
+    user = 'ben';
+    new LibraryFolderRepository(db, a, () => user).add(abs('/home/anna/comics'));
+    db.prepare(
+      "INSERT INTO library (id, path, title, page_count, added_at, last_opened_at) VALUES ('book', 'root:x/a.cbz', 'A', 3, 'x', 'x')",
+    ).run();
+
+    // Another machine, where the folder has no path yet.
+    let active = 'anna';
+    const other = new LibraryFolderRepository(db, b, () => active);
+    const [folder] = other.unlinked();
+    expect(folder.path).toBe(abs('/home/anna/comics'));
+
+    expect(other.removeById(folder.id)).toBe(true);
+    expect(other.unlinked()).toEqual([]);
+    // Nothing is deleted: the folder record, another user's watch and the comics stay.
+    expect(db.prepare('SELECT COUNT(*) AS n FROM library_folders').get()).toEqual({ n: 1 });
+    expect(db.prepare('SELECT COUNT(*) AS n FROM library').get()).toEqual({ n: 1 });
+    active = 'ben';
+    expect(other.unlinked().map((f) => f.id)).toEqual([folder.id]);
+  });
+
+  it('does not remove twice, and lists a folder again when it is re-added', () => {
+    const { db, a, b } = shared();
+    new LibraryFolderRepository(db, a).add(abs('/home/anna/comics'));
+    const other = new LibraryFolderRepository(db, b);
+    const [folder] = other.unlinked();
+    other.removeById(folder.id);
+    expect(other.removeById(folder.id)).toBe(false);
+    other.add(abs('/home/anna/comics'));
+    expect(other.unlinked()).toEqual([]);
+    expect(other.list()).toEqual([abs('/home/anna/comics')]);
+  });
+
+  it('ignores an unknown id when removing by id', () => {
+    const { db, a } = shared();
+    const repo = new LibraryFolderRepository(db, a);
+    repo.add(abs('/comics'));
+    expect(repo.removeById('unknown')).toBe(false);
+    expect(repo.list()).toEqual([abs('/comics')]);
+  });
 });

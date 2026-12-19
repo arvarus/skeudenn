@@ -51,6 +51,11 @@ function LibrarySettingsPage() {
     }
   };
 
+  const removeUnlinkedFolder = async (id: string) => {
+    await window.skeudenn.library.removeUnlinkedFolder(id);
+    loadUnlinked();
+  };
+
   // Shows a run started anywhere, to keep the folders from changing under it.
   useEffect(() => window.skeudenn.library.onScanProgress((p) => setProgress(p.phase === 'done' ? null : p)), []);
 
@@ -93,9 +98,21 @@ function LibrarySettingsPage() {
             {unlinked.map((folder) => (
               <li key={folder.id} className="flex items-center gap-2">
                 <span className="font-mono text-sm break-all">{folder.path}</span>
-                <Button variant="outline" size="sm" onClick={() => void relinkFolder(folder.id)}>
-                  {t('relinkFolder')}
-                </Button>
+                <div className="flex shrink-0 items-center gap-1">
+                  <Button variant="outline" size="sm" onClick={() => void relinkFolder(folder.id)}>
+                    {t('relinkFolder')}
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    title={t('removeUnlinkedFolder')}
+                    aria-label={t('removeUnlinkedFolder')}
+                    disabled={resyncing}
+                    onClick={() => void removeUnlinkedFolder(folder.id)}
+                  >
+                    <FolderX />
+                  </Button>
+                </div>
               </li>
             ))}
           </ul>

@@ -67,6 +67,7 @@ export const LIBRARY_CHANNELS = {
   removeMany: 'library:remove-many',
   listFolders: 'library:list-folders',
   removeFolder: 'library:remove-folder',
+  removeUnlinkedFolder: 'library:remove-unlinked-folder',
   listUnlinkedFolders: 'library:list-unlinked-folders',
   relinkFolder: 'library:relink-folder',
   resync: 'library:resync',
@@ -375,6 +376,10 @@ export function registerLibraryIpc({
     args((value) => expectNonEmptyString(value, 'folder', MAX_PATH_LENGTH)),
     (_event, folder) => folders.remove(folder),
   );
+
+  // Like removeFolder (no notification: the watched folders aren't in the data store), but by id, since an unlinked
+  // folder has no path here. It only stops being watched by the active user.
+  handle(LIBRARY_CHANNELS.removeUnlinkedFolder, args(idArg), (_event, id) => folders.removeById(id));
 
   handle(LIBRARY_CHANNELS.listUnlinkedFolders, args(), () => folders.unlinked());
 
