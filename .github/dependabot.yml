@@ -10,7 +10,7 @@ updates:
     groups:
       github-actions:
         patterns: ['*']
-    # PR titles must pass commitlint (.github/workflows/pr-title.yml): "ci(deps): bump …".
+    # PR titles must pass commitlint (.github/workflows/pr-title.yml): "ci(deps): Bump …".
     commit-message:
       prefix: ci
       include: scope
