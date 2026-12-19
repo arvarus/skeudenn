@@ -148,6 +148,8 @@ export interface LibraryApi {
   listUnlinkedFolders(): Promise<UnlinkedFolder[]>;
   /** Opens a native directory picker to say where an unlinked folder (an `id` returned by `listUnlinkedFolders`) is on this machine; the comics stored relative to it are found again. */
   relinkFolder(id: string): Promise<RelinkFolderResult>;
+  /** Stops listing an unlinked folder (an `id` returned by `listUnlinkedFolders`) for the active user: nothing is deleted, its comics stay in the library and the folder is kept (they are stored relative to it, and other users may watch it). Resolves to false when the user wasn't watching that folder. */
+  removeUnlinkedFolder(id: string): Promise<boolean>;
   /** Walks the remembered folders (and the organized folder, when the organization is on) again: new comics are added (then moved or offered by the organization, a comic dropped in the organized folder being moved into place), and comics whose file no longer exists are removed from the library (with their progress, rating, tags and reading-list places; the files on disk are never touched). A folder that can't be read is skipped and counted as `unreachable`. Comics of those folders without a `.nfo` get one written from their library information (an existing one is never overwritten), counted as `nfoWritten`, and the missing cover thumbnails of those comics are extracted, counted as `coversExtracted`. Stores the date as the `lastResyncAt` setting. Reports through `onScanProgress`, each progress carrying its `step`; an error result when one is already running. A run stopped by `cancelResync` resolves with `cancelled`: what it did stays, but the date isn't stored and nothing is organized. */
   resync(): Promise<ResyncResult>;
   /** Stops the resynchronization in progress (started from any window, or at launch) between two files; false when none is running. */
@@ -398,6 +400,7 @@ const api: SkeudennApi = {
     removeFolder: (folder) => ipcRenderer.invoke('library:remove-folder', folder),
     listUnlinkedFolders: () => ipcRenderer.invoke('library:list-unlinked-folders'),
     relinkFolder: (id) => ipcRenderer.invoke('library:relink-folder', id),
+    removeUnlinkedFolder: (id) => ipcRenderer.invoke('library:remove-unlinked-folder', id),
     resync: () => ipcRenderer.invoke('library:resync'),
     cancelResync: () => ipcRenderer.invoke('library:cancel-resync'),
     resyncStatus: () => ipcRenderer.invoke('library:resync-status'),
