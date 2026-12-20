@@ -59,6 +59,51 @@ function isEditionDetail(opening: RegExpExecArray): boolean {
   return /\bbdt-edition--detail\b/i.test(opening[1]);
 }
 
+/** The opening of the superscript span that holds an album's other number (or, alone, a special's number). */
+const NUMA_OPEN = /^<span class="bdt-numa">/i;
+const SPAN_CLOSE = /<\/span>/i;
+
+/**
+ * A number as the site writes it, which an album can have in two numberings. The superscript span
+ * next to the number is one of two things: a former number (numeric: `2`, `11`), or a suffix of the
+ * number itself (letters only: the `a` of `12a`, the `TL` of `18TL`, `bis`).
+ */
+interface Numbering {
+  /** The current number: the text before the `bdt-numa` span (with the span's text glued to it when that has no digit: `12a`), or the span's text when nothing precedes it (`HS1`). */
+  current: string;
+  /** The former number, the span's text next to a current one when it holds a digit (`2` in `17<span class="bdt-numa">2</span>`); empty when there is none. */
+  former: string;
+  /** What follows the number and its span (the `. Title` of an album page's subtitle); null when there is no span. */
+  rest: string | null;
+}
+
+/**
+ * Reads the number an element starts with: `17<span class="bdt-numa">2</span>` is the current number
+ * 17 and the former number 2 (the `title` attribute of the list's span concatenates both, `172`, so it
+ * isn't used), `12<span class="bdt-numa">a</span>` the number 12a (a span with no digit, `a`, `TL`,
+ * `bis`, is a suffix of the number, not a former numbering), `<span class="bdt-numa">HS1</span>` the
+ * number HS1 alone, `7<span class="bdt-numa"></span>` the number 7. Plain searches only: the markup
+ * comes from the site.
+ */
+function splitNumbering(html: string): Numbering {
+  const start = html.trimStart();
+  const lt = start.indexOf('<');
+  const lead = textOf(lt < 0 ? start : start.slice(0, lt));
+  const opening = lt < 0 ? null : NUMA_OPEN.exec(start.slice(lt, lt + 40));
+  if (!opening) {
+    return { current: lead, former: '', rest: null };
+  }
+  const afterOpening = start.slice(lt + opening[0].length);
+  const close = SPAN_CLOSE.exec(afterOpening);
+  const inner = textOf(close ? afterOpening.slice(0, close.index) : afterOpening);
+  const rest = close ? afterOpening.slice(close.index + close[0].length) : '';
+  if (!lead) {
+    return { current: inner, former: '', rest };
+  }
+  // A former numbering is numeric; letters alone (`12a`, `18TL`) complete the number.
+  return inner && !/\d/.test(inner) ? { current: `${lead}${inner}`, former: '', rest } : { current: lead, former: inner, rest };
+}
+
 /** The `content` of the first `<meta itemprop="…">` in `html`. */
 function metaItemprop(html: string, prop: string): string | null {
   const match = new RegExp(`<meta\\s+itemprop="${prop}"\\s+content="([^"]*)"`, 'i').exec(html);
@@ -129,9 +174,12 @@ export function parseBedethequeAlbum(html: string, url: string): MetadataCandida
   }
 
   const series = textOf(firstBetween(album, /<h1>/i, /<\/h1>/i) ?? '') || null;
-  // "6<span class="bdt-numa"></span>. Sibylline et les cravates noires": the number, an optional
-  // letter ("12a"), then the title. A one-shot has no number.
-  const subtitle = textOf(firstBetween(album, /<h2 class="bdt-ah-sub">/i, /<\/h2>/i) ?? '');
+  // "6<span class="bdt-numa"></span>. Sibylline et les cravates noires": the number, then the title. An
+  // album with two numberings has the former one in the span ("17<span class="bdt-numa">2</span>. …"):
+  // the volume is the current number, never the two glued together. A one-shot has no number.
+  const rawSubtitle = firstBetween(album, /<h2 class="bdt-ah-sub">/i, /<\/h2>/i) ?? '';
+  const numbering = splitNumbering(rawSubtitle);
+  const subtitle = numbering.rest === null ? textOf(rawSubtitle) : textOf(`${numbering.current}${numbering.rest}`);
   const numbered = /^([^\s.]+)\s*\.\s*(.*)$/.exec(subtitle);
   const volume = numbered ? numbered[1] : null;
   // A one-shot has no subtitle: its title is the series' name.
@@ -244,8 +292,14 @@ export type SeriesAlbumKind = 'album' | 'hs' | 'int';
 /** One line of a series' album list. */
 export interface SeriesAlbum {
   url: string;
-  /** The number as the site writes it: `1`, `HS`, `HS2`, `INT01`; empty for a one-shot. */
+  /** The current number as the site writes it: `1`, `HS`, `HS2`, `INT01`; empty for a one-shot. */
   number: string;
+  /**
+   * The number the album had in a former numbering (`2` for the album now numbered 17), a
+   * number shown in a superscript next to the current one; empty when it has none, as every special or
+   * omnibus. A superscript with letters only is a suffix of the number (`18TL`, `12a`), not a former one.
+   */
+  formerNumber: string;
   title: string;
   /** `YYYY-MM`, or `YYYY`; null when the list shows none. */
   releaseDate: string | null;
@@ -420,15 +474,38 @@ export function parseSeriesAlbums(html: string): SeriesAlbum[] {
     if (classes.includes('bdt-box-albums-grp') || !url || !isBedethequeAlbumUrl(url)) {
       continue;
     }
+    const { number, formerNumber } = listNumbers(content);
     albums.push({
       url,
-      number: decodeEntities(/<span class="bdt-box-albums-num" title="([^"]*)"/i.exec(content)?.[1] ?? '').trim(),
+      number,
+      formerNumber,
       title: textOf(firstBetween(content, /<span class="bdt-box-albums-titre">/i, /<\/span>/i) ?? ''),
       releaseDate: listDate(textOf(firstBetween(content, /<span class="bdt-box-albums-dl">/i, /<\/span>/i) ?? '')),
       kind: classes.includes('is-hs') ? 'hs' : classes.includes('is-int') ? 'int' : 'album',
     });
   }
   return albums;
+}
+
+/** The span that holds a list line's number. */
+const LIST_NUMBER_OPEN = /<span class="bdt-box-albums-num"([^<>]*)>/i;
+
+/**
+ * The current and former numbers of a line of the album list: the content of its `bdt-box-albums-num`
+ * span, read by {@link splitNumbering}; the span's `title` attribute (both numbers glued together) only
+ * stands in when the span has no text of its own.
+ */
+function listNumbers(content: string): { number: string; formerNumber: string } {
+  const opening = LIST_NUMBER_OPEN.exec(content);
+  if (!opening) {
+    return { number: '', formerNumber: '' };
+  }
+  const { current, former } = splitNumbering(content.slice(opening.index + opening[0].length));
+  if (current) {
+    return { number: current, formerNumber: former };
+  }
+  const title = /title="([^"]*)"/i.exec(opening[1])?.[1] ?? '';
+  return { number: decodeEntities(title).trim(), formerNumber: '' };
 }
 
 /**
@@ -448,6 +525,7 @@ function parseCoverAlbums(html: string): SeriesAlbum[] {
       albums.push({
         url,
         number: '',
+        formerNumber: '',
         title: textOf(firstBetween(heading, /<span itemprop="name">/i, /<\/span>\s*<\/a>/i) ?? ''),
         releaseDate: null,
         kind: 'album',
@@ -460,6 +538,7 @@ function parseCoverAlbums(html: string): SeriesAlbum[] {
       albums.push({
         url,
         number: '',
+        formerNumber: '',
         title: textOf(/title="([^"]*)"/i.exec(link[1])?.[1] ?? ''),
         releaseDate: null,
         kind: 'album',
@@ -475,7 +554,8 @@ function normalizeNumber(text: string): string {
 }
 
 /**
- * The album of `volume` in a series: the line whose number is that volume (`3`, `HS1`, `INT01`),
+ * The album of `volume` in a series: the line whose current number is that volume (`3`, `HS1`, `INT01`;
+ * the former number of an album with two numberings is not looked at, see {@link formerNumberMatches}),
  * numbered albums first. Without a volume, the series' only numbered album (a one-shot), or its
  * only album when it has no other kind. Null when none can be told to be the right one.
  */
@@ -499,7 +579,21 @@ export function pickAlbum(albums: SeriesAlbum[], volume: string | null): SeriesA
 }
 
 /**
- * An album of the list as a candidate: what the list shows, the credits left for the album page. The
+ * The albums whose former number is `volume` (an album now numbered 17 that was 2 in an earlier
+ * numbering), in the list's order, leaving out `except` (the album already picked by its current
+ * number). Empty without a volume. Same comparison as {@link pickAlbum}: case and leading zeros ignored.
+ */
+export function formerNumberMatches(albums: SeriesAlbum[], volume: string | null, except: SeriesAlbum | null = null): SeriesAlbum[] {
+  const wanted = normalizeNumber(volume ?? '');
+  if (!wanted) {
+    return [];
+  }
+  return albums.filter((album) => album !== except && normalizeNumber(album.formerNumber) === wanted);
+}
+
+/**
+ * An album of the list as a candidate: what the list shows (its current number as the volume), the
+ * credits left for the album page. The
  * list shows no cover, but the site names each album's cover file after the album's id, so it is
  * deduced from the link (no extra request).
  */
@@ -653,8 +747,11 @@ async function searchBox(text: string, http: HttpOptions): Promise<BedethequeSer
  * JSON for the series, the series page for its album list, then the album's page for its credits.
  * The requests are spaced out and what the site answered is remembered for a while (see
  * {@link resetBedethequeState}), so repeated searches stay light on it.
- * Returns that one album when the volume is found (or the series has a single album); otherwise the
- * series' albums as candidates, with no credits yet (the album page is read when one is picked).
+ * The volume is compared with each album's current number, then with its former number (an album
+ * can have two numberings: `17` now and `2` before). Returns the album of that current number when it
+ * is found (or the series has a single album), read in full, followed by the albums that had the
+ * volume as their former number as candidates with no credits (the album page is read when one is
+ * picked); when only former numbers match, only those; otherwise the series' albums as candidates.
  * Nothing is returned when no series matches, or the text is too short for the site's search box.
  */
 export async function searchBedetheque(query: MetadataQuery, http: HttpOptions): Promise<MetadataCandidate[]> {
@@ -671,7 +768,7 @@ export async function searchBedetheque(query: MetadataQuery, http: HttpOptions):
     `search box: ${found.length} series [${found.slice(0, 10).map((entry) => `S${entry.id} "${entry.label}"`).join(', ')}]; ` +
       (matched.length > 0 ? `picked ${matched.map((entry) => `S${entry.id} "${entry.label}"`).join(', ')}` : 'none picked'),
   );
-  const lists: { series: BedethequeSeries; albums: SeriesAlbum[]; album: SeriesAlbum | null }[] = [];
+  const lists: { series: BedethequeSeries; albums: SeriesAlbum[]; album: SeriesAlbum | null; former: SeriesAlbum[] }[] = [];
   for (const series of matched) {
     const albums = await seriesAlbums.get(series.id, async () => {
       const html = await getHtml(`${SERIES_PAGE_URL}${series.id}`, paced(http), SOURCE);
@@ -681,21 +778,31 @@ export async function searchBedetheque(query: MetadataQuery, http: HttpOptions):
       }
       return albums;
     });
+    // The album numbered so now, read in full; then the ones that were numbered so before, from the list alone.
     const album = pickAlbum(albums, query.volume);
+    const former = formerNumberMatches(albums, query.volume, album);
     lookupLog(
       'bedetheque',
-      `series S${series.id}: ${albums.length} albums; ` + (album ? `picked "${album.number}" ${album.url}` : 'none picked'),
+      `series S${series.id}: ${albums.length} albums; ` +
+        (album ? `picked "${album.number}" ${album.url}` : 'none picked') +
+        (former.length > 0 ? `; ${former.length} with former number "${query.volume}" (${former.map((entry) => entry.url).join(', ')})` : ''),
     );
-    lists.push({ series, albums, album });
+    lists.push({ series, albums, album, former });
   }
-  // The albums of the right volume, one per homonymous series, else every series' albums to choose from.
-  const picked = lists.filter((entry) => entry.album);
-  if (picked.length > 0) {
+  // The albums of the right volume, one per homonymous series (read in full), then the albums that had
+  // that number before, else every series' albums to choose from.
+  const matches = lists.filter((entry) => entry.album || entry.former.length > 0);
+  if (matches.length > 0) {
     const candidates: MetadataCandidate[] = [];
-    for (const entry of picked) {
-      candidates.push(await fetchBedethequeAlbum(entry.album!.url, http));
+    for (const entry of matches) {
+      if (entry.album) {
+        candidates.push(await fetchBedethequeAlbum(entry.album.url, http));
+      }
     }
-    return candidates;
+    for (const entry of matches) {
+      candidates.push(...entry.former.map((album) => listCandidate(album, entry.series.label)));
+    }
+    return candidates.slice(0, MAX_SERIES_CANDIDATES);
   }
   return lists
     .flatMap((entry) => entry.albums.map((album) => listCandidate(album, entry.series.label)))

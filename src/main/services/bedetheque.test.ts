@@ -8,6 +8,7 @@ import {
   parseBedethequeAlbum,
   parseSeriesAlbums,
   parseSeriesSearch,
+  formerNumberMatches,
   pickAlbum,
   pickSeries,
   pickSeriesAll,
@@ -94,6 +95,21 @@ describe('parseBedethequeAlbum', () => {
     });
   });
 
+  it('reads the current number when the album has a former one (a number) in the superscript span', () => {
+    const candidate = parseBedethequeAlbum(
+      albumPage({ subtitle: '17<span class="bdt-numa">2</span>. Spaghetti à toutes les sauces' }),
+      URL_1,
+    );
+    expect(candidate.volume).toBe('17');
+    expect(candidate.title).toBe('Spaghetti à toutes les sauces');
+    const letter = parseBedethequeAlbum(
+      albumPage({ subtitle: '18<span class="bdt-numa">TL</span>. L&#039;Affaire Tournesol' }),
+      URL_1,
+    );
+    expect(letter.volume).toBe('18TL');
+    expect(letter.title).toBe("L'Affaire Tournesol");
+  });
+
   it('keeps a volume letter and the title after the number', () => {
     const candidate = parseBedethequeAlbum(
       albumPage({ subtitle: '12<span class="bdt-numa">a</span>. L&#039;Affaire Tournesol' }),
@@ -101,6 +117,18 @@ describe('parseBedethequeAlbum', () => {
     );
     expect(candidate.volume).toBe('12a');
     expect(candidate.title).toBe("L'Affaire Tournesol");
+  });
+
+  it('reads the number of a special issue that is only in the span', () => {
+    const candidate = parseBedethequeAlbum(albumPage({ subtitle: '<span class="bdt-numa">HS1</span>. Le hors-série' }), URL_1);
+    expect(candidate.volume).toBe('HS1');
+    expect(candidate.title).toBe('Le hors-série');
+  });
+
+  it('keeps a subtitle without a span as it is', () => {
+    const candidate = parseBedethequeAlbum(albumPage({ subtitle: '3. Le <b>Retour</b>' }), URL_1);
+    expect(candidate.volume).toBe('3');
+    expect(candidate.title).toBe('Le Retour');
   });
 
   it('has no volume for a one-shot', () => {
@@ -177,10 +205,11 @@ const SEARCH_BLACKSAD = [
 ];
 
 /** One line of the series page's album box, as the site writes it. */
-function albumLine(slug: string, number: string, title: string, date: string, kind = '') {
+function albumLine(slug: string, number: string, title: string, date: string, kind = '', former = '', series = 'Blacksad') {
+  // The site's title attribute glues both numberings together (`172`); a special has its number in the span alone.
   return `<li${kind ? ` class="${kind}"` : ''}>
-    <a href="https://www.bedetheque.com/BD-Blacksad-${slug}.html" title="${title}">
-      <span class="bdt-box-albums-num" title="${number}">${kind === '' ? `${number}<span class="bdt-numa"></span>` : `<span class="bdt-numa">${number}</span>`}</span>
+    <a href="https://www.bedetheque.com/BD-${series}-${slug}.html" title="${title}">
+      <span class="bdt-box-albums-num" title="${number}${former}">${kind === '' ? `${number}<span class="bdt-numa">${former}</span>` : `<span class="bdt-numa">${number}</span>`}</span>
       <span class="bdt-box-albums-titre">${title}</span>
       <span class="bdt-box-albums-dl">${date}</span>
     </a>
@@ -330,6 +359,7 @@ describe('parseSeriesAlbums', () => {
       {
         url: 'https://www.bedetheque.com/BD-Blacksad-Tome-1-Quelque-part-entre-les-ombres-15161.html',
         number: '1',
+        formerNumber: '',
         title: 'Quelque part entre les ombres',
         releaseDate: '2000-11',
         kind: 'album',
@@ -337,14 +367,16 @@ describe('parseSeriesAlbums', () => {
       {
         url: 'https://www.bedetheque.com/BD-Blacksad-Tome-2-Arctic-Nation-24600.html',
         number: '2',
+        formerNumber: '',
         title: 'Arctic-Nation',
         releaseDate: '2003-03',
         kind: 'album',
       },
-      { url: 'https://www.bedetheque.com/BD-Blacksad-Tome-10-Dix-1.html', number: '10', title: 'Dix', releaseDate: '2030', kind: 'album' },
+      { url: 'https://www.bedetheque.com/BD-Blacksad-Tome-10-Dix-1.html', number: '10', formerNumber: '', title: 'Dix', releaseDate: '2030', kind: 'album' },
       {
         url: 'https://www.bedetheque.com/BD-Blacksad-HS-What-s-News-426397.html',
         number: 'HS',
+        formerNumber: '',
         title: "What's News",
         releaseDate: '2020-11',
         kind: 'hs',
@@ -352,6 +384,7 @@ describe('parseSeriesAlbums', () => {
       {
         url: 'https://www.bedetheque.com/BD-Blacksad-HS1-L-histoire-des-aquarelles-51853.html',
         number: 'HS1',
+        formerNumber: '',
         title: "L'histoire des aquarelles",
         releaseDate: '2005-11',
         kind: 'hs',
@@ -359,6 +392,7 @@ describe('parseSeriesAlbums', () => {
       {
         url: 'https://www.bedetheque.com/BD-Blacksad-INT01-L-Integrale-226936.html',
         number: 'INT01',
+        formerNumber: '',
         title: "L'Intégrale",
         releaseDate: '2014-11',
         kind: 'int',
@@ -388,6 +422,7 @@ describe('a one-shot series page', () => {
       {
         url: 'https://www.bedetheque.com/BD-Vitesse-moderne-19759.html',
         number: '',
+        formerNumber: '',
         title: 'Vitesse moderne',
         releaseDate: null,
         kind: 'album',
@@ -443,7 +478,7 @@ describe('a one-shot series page with only the album detail', () => {
 
   it('reads the album from the detail heading', () => {
     expect(parseSeriesAlbums(html)).toEqual([
-      { url: 'https://www.bedetheque.com/BD-Tanka-71270.html', number: '', title: 'Tanka', releaseDate: null, kind: 'album' },
+      { url: 'https://www.bedetheque.com/BD-Tanka-71270.html', number: '', formerNumber: '', title: 'Tanka', releaseDate: null, kind: 'album' },
     ]);
   });
 
@@ -728,6 +763,209 @@ describe('searchBedetheque', () => {
   });
 });
 
+/** The album box of Spaghetti, whose albums were numbered again in a later edition: current number, then the former one. */
+const SPAGHETTI_PAGE = `<html><body>
+<ul class="bdt-box-albums-liste">
+  ${albumLine('Tome-15-Spaghetti-et-la-peintoure-a-l-houile-20245', '1', 'Spaghetti et la peintoure à l&#039;houile', '03/1957', '', '5', 'Spaghetti')}
+  ${albumLine('Tome-211-Spaghetti-chez-les-ours-4384', '2', 'Spaghetti chez les ours', '1958', '', '11', 'Spaghetti')}
+  ${albumLine('Tome-5-Spaghetti-et-le-tresor-4390', '5', 'Spaghetti et le trésor', '1960', '', '', 'Spaghetti')}
+  ${albumLine('Tome-7-Spaghetti-en-vacances-4392', '7', 'Spaghetti en vacances', '1961', '', '', 'Spaghetti')}
+  ${albumLine('Tome-161-Spaghetti-a-la-mer-4401', '16', 'Spaghetti à la mer', '1962', '', '1', 'Spaghetti')}
+  ${albumLine('Tome-172-Spaghetti-a-toutes-les-sauces-20254', '17', 'Spaghetti à toutes les sauces', '1963', '', '2', 'Spaghetti')}
+  ${albumLine('Tome-18TL-Spaghetti-et-les-loups-4410', '18', 'Spaghetti et les loups', '1964', '', 'TL', 'Spaghetti')}
+  ${albumLine('Tome-201-Spaghetti-en-ville-4415', '20', 'Spaghetti en ville', '1965', '', '1', 'Spaghetti')}
+  ${albumLine('Tome-211-Spaghetti-au-cirque-4416', '21', 'Spaghetti au cirque', '1966', '', '1', 'Spaghetti')}
+  <li class="bdt-box-albums-grp"><button type="button" data-groupe="hs">2 hors-séries</button></li>
+  ${albumLine('HS1-Spaghetti-hors-serie-9001', 'HS1', 'Hors-série', '1970', 'is-hs', '', 'Spaghetti')}
+  <li class="is-int"><a href="https://www.bedetheque.com/BD-Spaghetti-INT-L-Integrale-9002.html" title="L&#039;Intégrale">
+    <span class="bdt-box-albums-num" title=""><span class="bdt-numa"></span></span>
+    <span class="bdt-box-albums-titre">L&#039;Intégrale</span><span class="bdt-box-albums-dl">11/2014</span></a></li>
+</ul></body></html>`;
+
+describe('parseSeriesAlbums: albums with two numberings', () => {
+  const albums = parseSeriesAlbums(SPAGHETTI_PAGE);
+  const numbers = (album: { number: string; formerNumber: string }) => [album.number, album.formerNumber];
+
+  it('reads the current number before the superscript span and the former one in it, not the glued title', () => {
+    expect(albums.map(numbers)).toEqual([
+      ['1', '5'],
+      ['2', '11'],
+      ['5', ''],
+      ['7', ''],
+      ['16', '1'],
+      ['17', '2'],
+      ['18TL', ''],
+      ['20', '1'],
+      ['21', '1'],
+      ['HS1', ''],
+      ['', ''],
+    ]);
+    expect(albums[0].url).toBe('https://www.bedetheque.com/BD-Spaghetti-Tome-15-Spaghetti-et-la-peintoure-a-l-houile-20245.html');
+  });
+
+  it('glues a letters-only superscript to the number: it is a suffix, not a former number', () => {
+    expect(albums[6]).toMatchObject({ number: '18TL', formerNumber: '' });
+    const html = `<ul class="bdt-box-albums-liste"><li><a href="https://www.bedetheque.com/BD-X-Tome-12a-X-1.html">
+      <span class="bdt-box-albums-num" title="12a">12<span class="bdt-numa">bis</span></span><span class="bdt-box-albums-titre">X</span></a></li></ul>`;
+    expect(parseSeriesAlbums(html)[0]).toMatchObject({ number: '12bis', formerNumber: '' });
+  });
+
+  it('reads a special issue and an omnibus, with or without a number, as before', () => {
+    expect(albums[9]).toMatchObject({ number: 'HS1', formerNumber: '', kind: 'hs' });
+    expect(albums[10]).toMatchObject({ number: '', formerNumber: '', kind: 'int', title: "L'Intégrale" });
+  });
+
+  it('falls back on the title attribute when the span has no text of its own', () => {
+    const html = `<ul class="bdt-box-albums-liste"><li><a href="https://www.bedetheque.com/BD-X-Tome-3-X-1.html">
+      <span class="bdt-box-albums-num" title="3"></span><span class="bdt-box-albums-titre">X</span></a></li></ul>`;
+    expect(parseSeriesAlbums(html)[0]).toMatchObject({ number: '3', formerNumber: '' });
+  });
+});
+
+describe('pickAlbum and formerNumberMatches: two numberings', () => {
+  const albums = parseSeriesAlbums(SPAGHETTI_PAGE);
+  const urlId = (album: { url: string } | null | undefined) => /-(\d+)\.html$/.exec(album?.url ?? '')?.[1];
+
+  it('picks by the current number only', () => {
+    expect(urlId(pickAlbum(albums, '17'))).toBe('20254');
+    expect(urlId(pickAlbum(albums, '1'))).toBe('20245');
+    expect(urlId(pickAlbum(albums, '2'))).toBe('4384');
+    expect(pickAlbum(albums, '11')).toBeNull();
+    expect(urlId(pickAlbum(albums, '18TL'))).toBe('4410');
+    expect(pickAlbum(albums, 'TL')).toBeNull();
+  });
+
+  it('lists the albums that had the volume as their former number, in the list order, without the one picked', () => {
+    expect(formerNumberMatches(albums, '1', pickAlbum(albums, '1')).map((album) => album.number)).toEqual(['16', '20', '21']);
+    expect(formerNumberMatches(albums, '5', pickAlbum(albums, '5')).map(urlId)).toEqual(['20245']);
+    expect(formerNumberMatches(albums, '11').map((album) => album.number)).toEqual(['2']);
+    expect(formerNumberMatches(albums, 'tl')).toEqual([]);
+    expect(formerNumberMatches(albums, '7')).toEqual([]);
+    expect(formerNumberMatches(albums, null)).toEqual([]);
+    expect(formerNumberMatches(albums, '1', albums[4]).map((album) => album.number)).toEqual(['20', '21']);
+  });
+});
+
+describe('searchBedetheque: two numberings', () => {
+  /** Answers the search box with Spaghetti, its series page, and an album page for any album; the calls are recorded. */
+  function spaghetti(page = SPAGHETTI_PAGE) {
+    const calls: string[] = [];
+    const fetch = vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      calls.push(url);
+      if (url.startsWith('https://www.bdgest.com/ajax/tout')) return Response.json([{ id: 'S376', label: 'Spaghetti', category: 'Séries' }]);
+      if (url.startsWith('https://www.bedetheque.com/serie/index/s/')) return new Response(page, { status: 200 });
+      return new Response(albumPage({ subtitle: '17<span class="bdt-numa">2</span>. Spaghetti à toutes les sauces' }), { status: 200 });
+    });
+    const http: HttpOptions = { fetch: fetch as typeof globalThis.fetch, userAgent: 'Skeudenn/test', timeoutMs: 1000 };
+    return { calls, http };
+  }
+  const albumIds = (found: { sourceUrl?: string | null }[]) => found.map((candidate) => /-(\d+)\.html$/.exec(candidate.sourceUrl ?? '')?.[1]);
+
+  it('finds the album by its current number, read in full: tome 17', async () => {
+    const { calls, http } = spaghetti();
+    const found = await searchBedetheque({ text: 'Spaghetti', volume: '17' }, http);
+    expect(calls).toHaveLength(3);
+    expect(calls.at(-1)).toBe('https://www.bedetheque.com/BD-Spaghetti-Tome-172-Spaghetti-a-toutes-les-sauces-20254.html');
+    expect(found).toHaveLength(1);
+    expect(found[0].credits.length).toBeGreaterThan(0);
+    expect(found[0].volume).toBe('17');
+  });
+
+  it('offers the album numbered 1 in full, then the albums that were numbered 1 before', async () => {
+    const { calls, http } = spaghetti();
+    const found = await searchBedetheque({ text: 'Spaghetti', volume: '1' }, http);
+    // The list candidates cost no request: search box, series page, the one album read.
+    expect(calls).toHaveLength(3);
+    expect(calls.at(-1)).toBe('https://www.bedetheque.com/BD-Spaghetti-Tome-15-Spaghetti-et-la-peintoure-a-l-houile-20245.html');
+    expect(albumIds(found)).toEqual(['20245', '4401', '4415', '4416']);
+    expect(found[0].credits.length).toBeGreaterThan(0);
+    expect(found.slice(1).map((candidate) => [candidate.volume, candidate.credits, candidate.series])).toEqual([
+      ['16', [], 'Spaghetti'],
+      ['20', [], 'Spaghetti'],
+      ['21', [], 'Spaghetti'],
+    ]);
+    expect(found[1]).toMatchObject({ title: 'Spaghetti à la mer', releaseDate: '1962' });
+  });
+
+  it('offers the album numbered 5 in full, then the one that was 5 before', async () => {
+    const { calls, http } = spaghetti();
+    const found = await searchBedetheque({ text: 'Spaghetti', volume: '5' }, http);
+    expect(calls.at(-1)).toBe('https://www.bedetheque.com/BD-Spaghetti-Tome-5-Spaghetti-et-le-tresor-4390.html');
+    expect(albumIds(found)).toEqual(['4390', '20245']);
+    expect(found[1].volume).toBe('1');
+  });
+
+  it('offers the album numbered 2 in full, then tome 17 that was 2 before', async () => {
+    const { calls, http } = spaghetti();
+    const found = await searchBedetheque({ text: 'Spaghetti', volume: '2' }, http);
+    expect(calls.at(-1)).toBe('https://www.bedetheque.com/BD-Spaghetti-Tome-211-Spaghetti-chez-les-ours-4384.html');
+    expect(albumIds(found)).toEqual(['4384', '20254']);
+    expect(found[1]).toMatchObject({ volume: '17', credits: [] });
+  });
+
+  it('behaves as before for a number no album had before', async () => {
+    const { calls, http } = spaghetti();
+    const found = await searchBedetheque({ text: 'Spaghetti', volume: '7' }, http);
+    expect(calls).toHaveLength(3);
+    expect(calls.at(-1)).toBe('https://www.bedetheque.com/BD-Spaghetti-Tome-7-Spaghetti-en-vacances-4392.html');
+    expect(found).toHaveLength(1);
+  });
+
+  it('returns only the former matches, without reading an album, when no current number matches', async () => {
+    const { calls, http } = spaghetti();
+    const found = await searchBedetheque({ text: 'Spaghetti', volume: '11' }, http);
+    expect(calls).toHaveLength(2);
+    expect(found.map((candidate) => [candidate.sourceId, candidate.volume, candidate.credits])).toEqual([['4384', '2', []]]);
+  });
+
+  it('finds an album whose number has a letter suffix by that whole number', async () => {
+    const { calls, http } = spaghetti();
+    const found = await searchBedetheque({ text: 'Spaghetti', volume: '18TL' }, http);
+    expect(calls.at(-1)).toBe('https://www.bedetheque.com/BD-Spaghetti-Tome-18TL-Spaghetti-et-les-loups-4410.html');
+    expect(found).toHaveLength(1);
+  });
+
+  it('offers the whole series when neither number matches', async () => {
+    const { http } = spaghetti();
+    const found = await searchBedetheque({ text: 'Spaghetti', volume: '99' }, http);
+    expect(found.map((candidate) => candidate.volume)).toEqual(['1', '2', '5', '7', '16', '17', '18TL', '20', '21', 'HS1', null]);
+  });
+
+  it('caps the results, the album read in full first', async () => {
+    const many = Array.from({ length: 40 }, (_, index) =>
+      albumLine(`Tome-${100 + index}1-Titre-${5000 + index}`, `${100 + index}`, `Titre ${index}`, '1990', '', '1', 'Spaghetti'),
+    ).join('\n');
+    const page = `<ul class="bdt-box-albums-liste">${albumLine('Tome-1-Un-1', '1', 'Un', '1989', '', '', 'Spaghetti')}${many}</ul>`;
+    const { http } = spaghetti(page);
+    const found = await searchBedetheque({ text: 'Spaghetti', volume: '1' }, http);
+    expect(found).toHaveLength(30);
+    expect(found[0].credits.length).toBeGreaterThan(0);
+    expect(found.slice(1).every((candidate) => candidate.credits.length === 0)).toBe(true);
+  });
+
+  it('puts the albums read in full of every homonymous series before the former matches', async () => {
+    const fetch = vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.startsWith('https://www.bdgest.com/ajax/tout')) {
+        return Response.json([
+          { id: 'S1', label: 'Tutti Frutti (Stakhano)', category: 'Série' },
+          { id: 'S2', label: 'Tutti Frutti (Trantkat)', category: 'Série' },
+        ]);
+      }
+      if (url.endsWith('/s/1')) return new Response(SPAGHETTI_PAGE, { status: 200 });
+      if (url.endsWith('/s/2')) return new Response(SPAGHETTI_PAGE.replace(/-20245\.html/g, '-20246.html'), { status: 200 });
+      return new Response(albumPage(), { status: 200 });
+    });
+    const http: HttpOptions = { fetch: fetch as typeof globalThis.fetch, userAgent: 'Skeudenn/test', timeoutMs: 1000 };
+    const found = await searchBedetheque({ text: 'Tutti Frutti', volume: '5' }, http);
+    // The album numbered 5 of each series (both pages are the same album page here), then the one that was 5 before in each.
+    expect(found).toHaveLength(4);
+    expect(found.slice(2).map((candidate) => candidate.sourceId)).toEqual(['20245', '20246']);
+    expect(found.slice(0, 2).every((candidate) => candidate.credits.length > 0)).toBe(true);
+  });
+});
+
 describe('searchBedetheque: a light touch on the site', () => {
   const albumHtml = albumPage();
   function site(calls: string[] = []) {
@@ -825,6 +1063,8 @@ describe('hostile or broken pages', () => {
   const ALBUM_PAGES: [string, string][] = [
     ['a heading full of "<"', `<section class="bdt-ah"><h1>${flood('<')}</h1></section>`],
     ['a subtitle full of unclosed links', `<section class="bdt-ah"><h2 class="bdt-ah-sub">${flood('<a ')}</h2></section>`],
+    ['a subtitle full of unclosed superscripts', `<section class="bdt-ah"><h2 class="bdt-ah-sub">${flood('<span class="bdt-numa">')}</h2></section>`],
+    ['a subtitle with a number and a superscript that never closes', `<section class="bdt-ah"><h2 class="bdt-ah-sub">1<span class="bdt-numa">${flood('2')}</h2></section>`],
     ['credits whose links have no role', `<section class="bdt-ah"><div class="liste-auteurs">${flood('<a></a> <small>')}</div></section>`],
     ['credits full of unclosed links', `<section class="bdt-ah"><div class="liste-auteurs">${flood('<a title="x" ')}</div></section>`],
     ['an unclosed legal deposit, again and again', `<section class="bdt-ah">${flood('<li title="Dépôt légal"><b>')}</section>`],
@@ -845,6 +1085,9 @@ describe('hostile or broken pages', () => {
     ['an album list of unclosed items', `<ul class="bdt-box-albums-liste">${flood('<li ')}</ul>`],
     ['an album list of items with no end', `<ul class="bdt-box-albums-liste">${flood('<li><span class="bdt-box-albums-titre">')}</ul>`],
     ['a cover block full of unclosed links', `<div class="bdt-sh-tomes">${flood('<a ')}</div>`],
+    ['a number span full of unclosed superscripts', `<ul class="bdt-box-albums-liste"><li><a href="https://www.bedetheque.com/BD-x-1.html"><span class="bdt-box-albums-num">${flood('<span class="bdt-numa">')}</span></li></ul>`],
+    ['a number with text and no end', `<ul class="bdt-box-albums-liste"><li><a href="https://www.bedetheque.com/BD-x-1.html"><span class="bdt-box-albums-num">${flood('1')}</li></ul>`],
+    ['thousands of numbered items with an unclosed superscript', `<ul class="bdt-box-albums-liste">${flood('<li><a href="https://www.bedetheque.com/BD-x-1.html"><span class="bdt-box-albums-num" title="1">1<span class="bdt-numa"></li>')}</ul>`],
   ];
 
   it.each(SERIES_PAGES)('parseSeriesAlbums: %s', (_, html) => {
