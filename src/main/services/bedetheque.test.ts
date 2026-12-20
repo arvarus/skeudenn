@@ -95,7 +95,7 @@ describe('parseBedethequeAlbum', () => {
     });
   });
 
-  it('reads the current number when the album has a former one in the superscript span', () => {
+  it('reads the current number when the album has a former one (a number) in the superscript span', () => {
     const candidate = parseBedethequeAlbum(
       albumPage({ subtitle: '17<span class="bdt-numa">2</span>. Spaghetti à toutes les sauces' }),
       URL_1,
@@ -106,8 +106,17 @@ describe('parseBedethequeAlbum', () => {
       albumPage({ subtitle: '18<span class="bdt-numa">TL</span>. L&#039;Affaire Tournesol' }),
       URL_1,
     );
-    expect(letter.volume).toBe('18');
+    expect(letter.volume).toBe('18TL');
     expect(letter.title).toBe("L'Affaire Tournesol");
+  });
+
+  it('keeps a volume letter and the title after the number', () => {
+    const candidate = parseBedethequeAlbum(
+      albumPage({ subtitle: '12<span class="bdt-numa">a</span>. L&#039;Affaire Tournesol' }),
+      URL_1,
+    );
+    expect(candidate.volume).toBe('12a');
+    expect(candidate.title).toBe("L'Affaire Tournesol");
   });
 
   it('reads the number of a special issue that is only in the span', () => {
@@ -785,13 +794,20 @@ describe('parseSeriesAlbums: albums with two numberings', () => {
       ['7', ''],
       ['16', '1'],
       ['17', '2'],
-      ['18', 'TL'],
+      ['18TL', ''],
       ['20', '1'],
       ['21', '1'],
       ['HS1', ''],
       ['', ''],
     ]);
     expect(albums[0].url).toBe('https://www.bedetheque.com/BD-Spaghetti-Tome-15-Spaghetti-et-la-peintoure-a-l-houile-20245.html');
+  });
+
+  it('glues a letters-only superscript to the number: it is a suffix, not a former number', () => {
+    expect(albums[6]).toMatchObject({ number: '18TL', formerNumber: '' });
+    const html = `<ul class="bdt-box-albums-liste"><li><a href="https://www.bedetheque.com/BD-X-Tome-12a-X-1.html">
+      <span class="bdt-box-albums-num" title="12a">12<span class="bdt-numa">bis</span></span><span class="bdt-box-albums-titre">X</span></a></li></ul>`;
+    expect(parseSeriesAlbums(html)[0]).toMatchObject({ number: '12bis', formerNumber: '' });
   });
 
   it('reads a special issue and an omnibus, with or without a number, as before', () => {
@@ -815,13 +831,15 @@ describe('pickAlbum and formerNumberMatches: two numberings', () => {
     expect(urlId(pickAlbum(albums, '1'))).toBe('20245');
     expect(urlId(pickAlbum(albums, '2'))).toBe('4384');
     expect(pickAlbum(albums, '11')).toBeNull();
+    expect(urlId(pickAlbum(albums, '18TL'))).toBe('4410');
     expect(pickAlbum(albums, 'TL')).toBeNull();
   });
 
   it('lists the albums that had the volume as their former number, in the list order, without the one picked', () => {
     expect(formerNumberMatches(albums, '1', pickAlbum(albums, '1')).map((album) => album.number)).toEqual(['16', '20', '21']);
     expect(formerNumberMatches(albums, '5', pickAlbum(albums, '5')).map(urlId)).toEqual(['20245']);
-    expect(formerNumberMatches(albums, 'tl').map((album) => album.number)).toEqual(['18']);
+    expect(formerNumberMatches(albums, '11').map((album) => album.number)).toEqual(['2']);
+    expect(formerNumberMatches(albums, 'tl')).toEqual([]);
     expect(formerNumberMatches(albums, '7')).toEqual([]);
     expect(formerNumberMatches(albums, null)).toEqual([]);
     expect(formerNumberMatches(albums, '1', albums[4]).map((album) => album.number)).toEqual(['20', '21']);
@@ -896,15 +914,22 @@ describe('searchBedetheque: two numberings', () => {
 
   it('returns only the former matches, without reading an album, when no current number matches', async () => {
     const { calls, http } = spaghetti();
-    const found = await searchBedetheque({ text: 'Spaghetti', volume: 'TL' }, http);
+    const found = await searchBedetheque({ text: 'Spaghetti', volume: '11' }, http);
     expect(calls).toHaveLength(2);
-    expect(found.map((candidate) => [candidate.sourceId, candidate.volume, candidate.credits])).toEqual([['4410', '18', []]]);
+    expect(found.map((candidate) => [candidate.sourceId, candidate.volume, candidate.credits])).toEqual([['4384', '2', []]]);
+  });
+
+  it('finds an album whose number has a letter suffix by that whole number', async () => {
+    const { calls, http } = spaghetti();
+    const found = await searchBedetheque({ text: 'Spaghetti', volume: '18TL' }, http);
+    expect(calls.at(-1)).toBe('https://www.bedetheque.com/BD-Spaghetti-Tome-18TL-Spaghetti-et-les-loups-4410.html');
+    expect(found).toHaveLength(1);
   });
 
   it('offers the whole series when neither number matches', async () => {
     const { http } = spaghetti();
     const found = await searchBedetheque({ text: 'Spaghetti', volume: '99' }, http);
-    expect(found.map((candidate) => candidate.volume)).toEqual(['1', '2', '5', '7', '16', '17', '18', '20', '21', 'HS1', null]);
+    expect(found.map((candidate) => candidate.volume)).toEqual(['1', '2', '5', '7', '16', '17', '18TL', '20', '21', 'HS1', null]);
   });
 
   it('caps the results, the album read in full first', async () => {

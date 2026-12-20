@@ -63,11 +63,15 @@ function isEditionDetail(opening: RegExpExecArray): boolean {
 const NUMA_OPEN = /^<span class="bdt-numa">/i;
 const SPAN_CLOSE = /<\/span>/i;
 
-/** A number as the site writes it, which an album can have in two numberings. */
+/**
+ * A number as the site writes it, which an album can have in two numberings. The superscript span
+ * next to the number is one of two things: a former number (numeric: `2`, `11`), or a suffix of the
+ * number itself (letters only: the `a` of `12a`, the `TL` of `18TL`, `bis`).
+ */
 interface Numbering {
-  /** The current number: the text before the `bdt-numa` span, or the span's text when nothing precedes it (`HS1`). */
+  /** The current number: the text before the `bdt-numa` span (with the span's text glued to it when that has no digit: `12a`), or the span's text when nothing precedes it (`HS1`). */
   current: string;
-  /** The former number, the span's text next to a current one (`2` in `17<span class="bdt-numa">2</span>`); empty when there is none. */
+  /** The former number, the span's text next to a current one when it holds a digit (`2` in `17<span class="bdt-numa">2</span>`); empty when there is none. */
   former: string;
   /** What follows the number and its span (the `. Title` of an album page's subtitle); null when there is no span. */
   rest: string | null;
@@ -76,8 +80,10 @@ interface Numbering {
 /**
  * Reads the number an element starts with: `17<span class="bdt-numa">2</span>` is the current number
  * 17 and the former number 2 (the `title` attribute of the list's span concatenates both, `172`, so it
- * isn't used), `<span class="bdt-numa">HS1</span>` the number HS1 alone, `7<span class="bdt-numa"></span>`
- * the number 7. Plain searches only: the markup comes from the site.
+ * isn't used), `12<span class="bdt-numa">a</span>` the number 12a (a span with no digit, `a`, `TL`,
+ * `bis`, is a suffix of the number, not a former numbering), `<span class="bdt-numa">HS1</span>` the
+ * number HS1 alone, `7<span class="bdt-numa"></span>` the number 7. Plain searches only: the markup
+ * comes from the site.
  */
 function splitNumbering(html: string): Numbering {
   const start = html.trimStart();
@@ -91,7 +97,11 @@ function splitNumbering(html: string): Numbering {
   const close = SPAN_CLOSE.exec(afterOpening);
   const inner = textOf(close ? afterOpening.slice(0, close.index) : afterOpening);
   const rest = close ? afterOpening.slice(close.index + close[0].length) : '';
-  return lead ? { current: lead, former: inner, rest } : { current: inner, former: '', rest };
+  if (!lead) {
+    return { current: inner, former: '', rest };
+  }
+  // A former numbering is numeric; letters alone (`12a`, `18TL`) complete the number.
+  return inner && !/\d/.test(inner) ? { current: `${lead}${inner}`, former: '', rest } : { current: lead, former: inner, rest };
 }
 
 /** The `content` of the first `<meta itemprop="…">` in `html`. */
@@ -285,8 +295,9 @@ export interface SeriesAlbum {
   /** The current number as the site writes it: `1`, `HS`, `HS2`, `INT01`; empty for a one-shot. */
   number: string;
   /**
-   * The number the album had in a former numbering (`2` for the album now numbered 17, `TL`…), shown
-   * in a superscript next to the current one; empty when it has none, as every special or omnibus.
+   * The number the album had in a former numbering (`2` for the album now numbered 17), a
+   * number shown in a superscript next to the current one; empty when it has none, as every special or
+   * omnibus. A superscript with letters only is a suffix of the number (`18TL`, `12a`), not a former one.
    */
   formerNumber: string;
   title: string;
