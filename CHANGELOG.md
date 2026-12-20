@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented here. This file is maintained by [release-please](https://github.com/googleapis/release-please) from the [Conventional Commits](https://www.conventionalcommits.org/) merged into `master`: don't edit released entries by hand. New versions are inserted above the previous ones.
 
+## [1.0.2](https://github.com/arvarus/skeudenn/compare/v1.0.1...v1.0.2) (2026-12-20)
+
+
+### Bug Fixes
+
+* **metadata:** read the current volume of Bédéthèque albums with two numberings ([#354](https://github.com/arvarus/skeudenn/issues/354)) ([c2c6111](https://github.com/arvarus/skeudenn/commit/c2c611186f23eb003efed046b167063571f63359))
+
 ## [1.0.1](https://github.com/arvarus/skeudenn/compare/v1.0.0...v1.0.1) (2026-12-19)
 
 
