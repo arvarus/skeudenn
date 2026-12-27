@@ -73,6 +73,8 @@ export async function addFolderToLibrary(
   if (!signal) return { status: 'error', message: organizer.lock.busyMessage() };
   try {
     const startedBy = activeUser();
+    // Read once, for the user who started the addition: a switch of user meanwhile doesn't change the walk.
+    const { ignoreHiddenFolders } = settings.getAll();
     const directory = startingFolder(toScan);
     settings.set('lastScanFolder', directory);
     notify({ scope: 'settings', values: { lastScanFolder: directory } });
@@ -99,6 +101,7 @@ export async function addFolderToLibrary(
         (progress) => progress.phase !== 'done' && onProgress(label ? { ...progress, folder: label } : progress),
         (filePath) => decoder.inspect(filePath),
         signal,
+        ignoreHiddenFolders,
       );
       added += summary.added;
       skipped += summary.skipped;

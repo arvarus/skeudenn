@@ -336,6 +336,43 @@ describe('library organization and resynchronization', () => {
       expect(imageScanner.kick).toHaveBeenCalled();
     });
 
+    it('skips the folders starting with a dot, and walks them once the active user turned the option off', async () => {
+      const source = await folderWith(['a.cbz', '.cache/b.cbz', '.deletedBySkeudenn/c.cbr']);
+      folders.add(source);
+
+      await resynchronizer().run();
+      expect(repo.list().map((entry) => path.basename(entry.path))).toEqual(['a.cbz']);
+
+      settings.set('ignoreHiddenFolders', false);
+      const result = await resynchronizer().run();
+
+      expect(result).toMatchObject({ status: 'ok', added: 1, removed: 0 });
+      expect(repo.list().map((entry) => path.basename(entry.path)).sort()).toEqual(['a.cbz', 'b.cbz']);
+    });
+
+    it('reads the option of the user who started the run, not that of another user', async () => {
+      const source = await folderWith(['.cache/b.cbz']);
+      folders.add(source);
+      // Another user turned the option off; the one who starts the run kept the default.
+      new SettingsRepository(db, () => 'other').set('ignoreHiddenFolders', false);
+      const mine = new SettingsRepository(db, () => 'me');
+      const resync = createResynchronizer(
+        repo,
+        folders,
+        mine,
+        decoder as unknown as DecoderClient,
+        notify,
+        imageScanner as unknown as ImageStatsScanner,
+        organizer,
+        () => 'me',
+      );
+
+      expect(await resync.run()).toMatchObject({ status: 'ok', added: 0 });
+
+      mine.set('ignoreHiddenFolders', false);
+      expect(await resync.run()).toMatchObject({ status: 'ok', added: 1 });
+    });
+
     it('removes the comics whose file is gone, with their thumbnail, and refreshes the reading lists', async () => {
       const source = await folderWith(['a.cbz']);
       folders.add(source);

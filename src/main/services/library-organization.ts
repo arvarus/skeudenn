@@ -314,6 +314,8 @@ export function createResynchronizer(
         onProgress(progress);
       };
       try {
+        // Read once, for the user who started the run: a switch of user meanwhile doesn't change the walk.
+        const settingsOfRun = settings.getAll();
         const summary = await resyncLibrary(
           repo,
           organizer.watchedFolders(folders.list()),
@@ -326,8 +328,9 @@ export function createResynchronizer(
             (await decoder.coverState(filePath)) === 'missing' &&
             !(await isOnlineOnly(filePath)) &&
             (await decoder.thumbnail(filePath)) !== null,
-          settings.getAll().libraryWriteNfo,
+          settingsOfRun.libraryWriteNfo,
           signal,
+          settingsOfRun.ignoreHiddenFolders,
         );
         // The user switched meanwhile: the organized folder and the date are now another user's settings.
         // A stopped run is not a resynchronization: no date, and nothing moved after the user asked to stop.

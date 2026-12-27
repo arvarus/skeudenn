@@ -332,6 +332,12 @@ export interface AppSettings {
    * replacing it. Remembered from one conversion to the next, off by default; personal.
    */
   keepPdfWhenConverting: boolean;
+  /**
+   * Whether the folder scan ("Ajouter des dossiers…") and the resynchronization skip the folders whose name starts
+   * with a dot (`.cache`, `.git`…), at any depth. On by default; off, they are walked too. The `.deletedBySkeudenn`
+   * parking folder is skipped whatever this says. Read when a walk starts, for the user who started it; personal.
+   */
+  ignoreHiddenFolders: boolean;
   /** Folder last added with "Ajouter des dossiers…" (or the parent they share; empty before the first addition): where the next folder dialog opens. */
   lastScanFolder: string;
 }
@@ -376,6 +382,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   lastResyncAt: '',
   watchAddedFolders: true,
   keepPdfWhenConverting: false,
+  ignoreHiddenFolders: true,
   lastScanFolder: '',
   libraryOrganization: 'off',
   libraryOrganizationFolder: '',
@@ -510,6 +517,7 @@ export const SETTING_VALIDATORS: SettingValidators = {
   lastResyncAt: (value): value is string => isString(value) && (value === '' || !Number.isNaN(Date.parse(value))),
   watchAddedFolders: isBoolean,
   keepPdfWhenConverting: isBoolean,
+  ignoreHiddenFolders: isBoolean,
   lastScanFolder: isShortString,
   libraryOrganization: (value): value is LibraryOrganization => value === 'off' || value === 'ask' || value === 'always',
   libraryOrganizationFolder: isShortString,

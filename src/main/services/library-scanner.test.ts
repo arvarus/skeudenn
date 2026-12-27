@@ -73,6 +73,24 @@ describe('collectComicFiles', () => {
     ]);
   });
 
+  it('walks the hidden folders too when asked not to ignore them, except the parking folder', async () => {
+    const root = await tree([
+      'a.cbz',
+      '.cache/x.cbz',
+      'serie/.hidden/deep/w.cbz',
+      '.deletedBySkeudenn/old.cbr',
+      'serie/.deletedBySkeudenn/old2.cbr',
+      '.hidden/.deletedBySkeudenn/old3.cbr',
+    ]);
+    expect(await collectComicFiles(root, false)).toEqual([
+      path.join(root, '.cache', 'x.cbz'),
+      path.join(root, 'a.cbz'),
+      path.join(root, 'serie', '.hidden', 'deep', 'w.cbz'),
+    ]);
+    // Still the default, and the explicit `true`, when it is on.
+    expect(await collectComicFiles(root, true)).toEqual([path.join(root, 'a.cbz')]);
+  });
+
   it('walks the folder it is given even when that folder is hidden', async () => {
     const root = await tree(['.library/a.cbz', '.library/.cache/b.cbz']);
     expect(await collectComicFiles(path.join(root, '.library'))).toEqual([path.join(root, '.library', 'a.cbz')]);
@@ -168,6 +186,21 @@ describe('scanIntoLibrary', () => {
     // The known file is never opened.
     expect(inspected).toEqual(['b.cbz', 'c.cbz']);
     expect(repo.list().find((entry) => entry.title === 'b')).toMatchObject({ pageCount: 12, fileCount: 13 });
+  });
+
+  it('skips the hidden folders by default and walks them when told not to ignore them', async () => {
+    const root = await tree(['a.cbz', '.cache/b.cbz', '.deletedBySkeudenn/c.cbr']);
+    const db = new DatabaseSync(':memory:');
+    migrate(db);
+    const repo = new LibraryRepository(db);
+    const inspect = async () => ({ pageCount: 1, fileCount: 1 });
+
+    const on = await scanIntoLibrary(repo, root, () => undefined, inspect);
+    expect(on).toMatchObject({ added: 1, total: 1 });
+
+    const off = await scanIntoLibrary(repo, root, () => undefined, inspect, undefined, false);
+    expect(off).toMatchObject({ added: 1, skipped: 1, total: 2 });
+    expect(repo.list().map((entry) => path.basename(entry.path)).sort()).toEqual(['a.cbz', 'b.cbz']);
   });
 
   it('stops between two files once its signal is aborted, keeping what it added', async () => {

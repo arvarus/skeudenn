@@ -175,6 +175,22 @@ describe('parseExport', () => {
     expect(wrong.settings.keepPdfWhenConverting).toBe(false);
   });
 
+  it('exports and imports the choice to ignore the hidden folders, and drops a value that is not a boolean', () => {
+    const db = createDatabase();
+    const settingsRepo = new SettingsRepository(db);
+    settingsRepo.set('ignoreHiddenFolders', false);
+    const raw = JSON.stringify(buildExport(new LibraryRepository(db), settingsRepo, new ReadingListRepository(db)));
+
+    const other = createDatabase();
+    const otherSettings = new SettingsRepository(other);
+    expect(otherSettings.getAll().ignoreHiddenFolders).toBe(true);
+    applyImport(other, new LibraryRepository(other), otherSettings, new ReadingListRepository(other), parseExport(raw));
+    expect(otherSettings.getAll().ignoreHiddenFolders).toBe(false);
+
+    const wrong = parseExport(JSON.stringify({ version: 1, library: [], settings: { ignoreHiddenFolders: 'no' } }));
+    expect(wrong.settings.ignoreHiddenFolders).toBe(true);
+  });
+
   it('ignores unknown settings keys and values of the wrong type', () => {
     const parsed = parseExport(
       JSON.stringify({

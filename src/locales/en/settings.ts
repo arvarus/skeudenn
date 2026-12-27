@@ -68,6 +68,10 @@ export default {
     foldersHint: 'The folders added with “Add folders…” in the library. Resynchronizing walks them again.',
     noFolders: 'No folder yet: add one from the library page.',
     removeFolder: 'Forget this folder',
+    scanning: 'Folder scan',
+    ignoreHiddenFolders: 'Ignore folders starting with a dot',
+    ignoreHiddenFoldersHint:
+      'On by default. Folders whose name starts with a dot (.cache, .git, .Trash…) are skipped, at any depth, when adding folders and when resynchronizing. Turn it off to also read the comics they hold. Comics already in the library are not removed when you turn it back on, and the .deletedBySkeudenn folder is always skipped.',
     unlinkedFolders: 'Folders to locate',
     unlinkedHint:
       'The library records its comics relative to their folder, so it can be opened from another computer or another path. These folders were added elsewhere: say where each one is on this computer to open its comics, or remove a folder you no longer need from the list (its comics stay in the library).',

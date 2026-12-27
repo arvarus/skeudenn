@@ -119,6 +119,15 @@ function LibrarySettingsPage() {
         </SettingsSection>
       )}
 
+      <SettingsSection title={t('scanning')}>
+        <SettingCheckbox
+          label={t('ignoreHiddenFolders')}
+          hint={t('ignoreHiddenFoldersHint')}
+          checked={settings.ignoreHiddenFolders}
+          onChange={(checked) => update('ignoreHiddenFolders', checked)}
+        />
+      </SettingsSection>
+
       {status && <p className="text-sm text-destructive">{status.message}</p>}
 
       <SettingsSection title={t('organizedLibrary')}>

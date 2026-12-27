@@ -6,7 +6,13 @@ import { readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 
 import { isSupportedComicFile } from '../../shared/comic';
-import { isHiddenFolderName, MAX_REPORTED_FAILURES, type ScanFailure, type ScanProgress } from '../../shared/library';
+import {
+  DELETED_BY_SKEUDENN_FOLDER,
+  isHiddenFolderName,
+  MAX_REPORTED_FAILURES,
+  type ScanFailure,
+  type ScanProgress,
+} from '../../shared/library';
 import { errorText } from '../../shared/errors';
 import type { ArchiveSummary } from '../decoder/protocol';
 import type { LibraryRepository } from '../db/library-repository';
@@ -30,10 +36,12 @@ export interface ScanSummary {
  * Every supported comic under `directory`, recursively, sorted so a scan walks a series in a
  * predictable order. Directories that can't be read (permissions, a disconnected network share)
  * are skipped rather than failing the whole scan, and so are the hidden folders (names starting
- * with a dot), at any depth. Symlinks are never followed: `isDirectory()` is
- * false for them, which also rules out cycles.
+ * with a dot), at any depth, unless `ignoreHiddenFolders` is false (the user's setting of the same
+ * name). The `.deletedBySkeudenn` parking folder is skipped at any depth whatever it says, or the
+ * books parked there would be added back. Symlinks are never followed: `isDirectory()` is
+ * false for them, which also rules out cycles. The folder given is always walked, whatever its own name.
  */
-export async function collectComicFiles(directory: string): Promise<string[]> {
+export async function collectComicFiles(directory: string, ignoreHiddenFolders = true): Promise<string[]> {
   const found: string[] = [];
 
   async function walk(current: string): Promise<void> {
@@ -46,8 +54,9 @@ export async function collectComicFiles(directory: string): Promise<string[]> {
     for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
       const fullPath = path.join(current, entry.name);
       if (entry.isDirectory()) {
-        // A hidden folder (`.cache`, `.git`, the folder where parked books wait to be emptied…) is not part of the library.
-        if (!isHiddenFolderName(entry.name)) await walk(fullPath);
+        // The parking folder is never part of the library; a hidden folder (`.cache`, `.git`…) is not either, unless the user asked.
+        const skipped = entry.name === DELETED_BY_SKEUDENN_FOLDER || (ignoreHiddenFolders && isHiddenFolderName(entry.name));
+        if (!skipped) await walk(fullPath);
       } else if (entry.isFile() && isSupportedComicFile(entry.name)) {
         found.push(fullPath);
       }
@@ -64,7 +73,8 @@ export async function collectComicFiles(directory: string): Promise<string[]> {
  * library are skipped without being opened, and one unreadable file only costs itself (`failed`),
  * never the rest of the scan. Opening is `inspect`'s job (the decoder process, which also caches the
  * cover): the scanner itself never parses an archive, it only owns the walk and the database.
- * An aborted `signal` stops it between two files.
+ * An aborted `signal` stops it between two files. `ignoreHiddenFolders` is the setting of that name, as
+ * {@link collectComicFiles} takes it.
  */
 export async function scanIntoLibrary(
   repo: LibraryRepository,
@@ -73,9 +83,10 @@ export async function scanIntoLibrary(
   inspect: (filePath: string) => Promise<ArchiveSummary>,
   // Checked between files: an aborted scan stops after the file in hand and returns what it did.
   signal?: AbortSignal,
+  ignoreHiddenFolders = true,
 ): Promise<ScanSummary> {
   onProgress({ phase: 'scanning', processed: 0, total: 0, currentFile: directory });
-  const files = await collectComicFiles(directory);
+  const files = await collectComicFiles(directory, ignoreHiddenFolders);
 
   const summary: ScanSummary = { added: 0, skipped: 0, failed: 0, failures: [], total: files.length, addedEntries: [], cancelled: false };
 
