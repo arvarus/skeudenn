@@ -136,6 +136,42 @@ describe('resyncLibrary', () => {
   });
 });
 
+describe('resyncLibrary hidden folders', () => {
+  it('ignores the hidden folders by default and keeps the books already registered from one', async () => {
+    const root = await tree(['a.cbz', '.cache/hidden.cbz', '.cache/known.cbz']);
+    const repo = repository();
+    // Registered earlier, while the option was off: its file is still there, so it stays.
+    repo.register(path.join(root, '.cache', 'known.cbz'), 'known', 10, 10, 0);
+
+    const summary = await resyncLibrary(repo, [root], noProgress, inspect);
+
+    expect(summary).toMatchObject({ added: 1, removed: 0 });
+    expect(repo.list().map((entry) => path.basename(entry.path)).sort()).toEqual(['a.cbz', 'known.cbz']);
+  });
+
+  it('walks the hidden folders when told not to ignore them, but never the parking folder', async () => {
+    const root = await tree(['a.cbz', '.cache/hidden.cbz', '.deletedBySkeudenn/parked.cbr']);
+    const repo = repository();
+
+    const summary = await resyncLibrary(repo, [root], noProgress, inspect, async () => false, true, undefined, false);
+
+    expect(summary).toMatchObject({ added: 2, removed: 0 });
+    expect(repo.list().map((entry) => path.basename(entry.path)).sort()).toEqual(['a.cbz', 'hidden.cbz']);
+  });
+
+  it('removes an entry of a hidden folder only once its file is gone', async () => {
+    const root = await tree(['.cache/kept.cbz']);
+    const repo = repository();
+    repo.register(path.join(root, '.cache', 'kept.cbz'), 'kept', 10, 10, 0);
+    repo.register(path.join(root, '.cache', 'gone.cbz'), 'gone', 10, 10, 0);
+
+    const summary = await resyncLibrary(repo, [root], noProgress, inspect, async () => false, true, undefined, true);
+
+    expect(summary.removedEntries.map((entry) => path.basename(entry.path))).toEqual(['gone.cbz']);
+    expect(repo.hasPath(path.join(root, '.cache', 'kept.cbz'))).toBe(true);
+  });
+});
+
 describe('resyncLibrary covers', () => {
   it('extracts the missing covers of the comics in the folders only', async () => {
     const root = await tree(['a.cbz', 'b.cbz']);

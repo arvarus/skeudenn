@@ -69,6 +69,10 @@ const settings: Translation<typeof en> = {
     folders: 'Dossiers de la bibliothèque',
     foldersHint: 'Les dossiers ajoutés avec « Ajouter des dossiers… » dans la bibliothèque. La resynchronisation les parcourt à nouveau.',
     noFolders: 'Aucun dossier pour le moment : ajoutez-en un depuis la page Bibliothèque.',
+    scanning: 'Analyse des dossiers',
+    ignoreHiddenFolders: 'Ignorer les dossiers commençant par un point',
+    ignoreHiddenFoldersHint:
+      'Activé par défaut. Les dossiers dont le nom commence par un point (.cache, .git, .Trash…) sont ignorés, à toute profondeur, lors de l’ajout de dossiers et de la resynchronisation. Désactivez-le pour lire aussi les bandes dessinées qu’ils contiennent. Les livres déjà dans la bibliothèque ne sont pas retirés quand vous le réactivez, et le dossier .deletedBySkeudenn est toujours ignoré.',
     removeFolder: 'Oublier ce dossier',
     unlinkedFolders: 'Dossiers à localiser',
     unlinkedHint:

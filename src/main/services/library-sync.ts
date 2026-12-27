@@ -77,7 +77,10 @@ async function isMissing(filePath: string): Promise<boolean> {
  *
  * Every progress carries its {@link ResyncStep} (one `scan` per folder, then `nfo`, `covers` and
  * `missing`), so the bar that fills once per step can say which one it is. An aborted `signal` stops
- * the run between two files: what was done stays, and the summary says `cancelled`.
+ * the run between two files: what was done stays, and the summary says `cancelled`. `ignoreHiddenFolders` (the
+ * user's setting, read by the caller when the run starts) says whether the walks skip the folders starting with a
+ * dot; it never makes an entry go: one is removed only when its file is gone, so turning the option back on keeps
+ * the books already registered from a hidden folder.
  */
 export async function resyncLibrary(
   repo: LibraryRepository,
@@ -87,6 +90,7 @@ export async function resyncLibrary(
   extractCover: (filePath: string) => Promise<boolean> = async () => false,
   writeNfos = true,
   signal?: AbortSignal,
+  ignoreHiddenFolders = true,
 ): Promise<ResyncSummary> {
   const summary: ResyncSummary = {
     added: 0,
@@ -122,14 +126,14 @@ export async function resyncLibrary(
       continue;
     }
 
-    const scanned = await scanIntoLibrary(repo, folder, report, inspect, signal);
+    const scanned = await scanIntoLibrary(repo, folder, report, inspect, signal, ignoreHiddenFolders);
     summary.added += scanned.added;
     summary.failed += scanned.failed;
     summary.failures.push(...scanned.failures.slice(0, MAX_REPORTED_FAILURES - summary.failures.length));
     summary.addedEntries.push(...scanned.addedEntries);
     if (stopped()) break;
 
-    const found = new Set(await collectComicFiles(folder));
+    const found = new Set(await collectComicFiles(folder, ignoreHiddenFolders));
     for (const entry of repo.list()) {
       if (stopped()) break;
       if (found.has(entry.path) || !isInside(folder, entry.path)) continue;

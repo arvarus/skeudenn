@@ -113,6 +113,17 @@ describe('keepPdfWhenConverting', () => {
   });
 });
 
+describe('ignoreHiddenFolders', () => {
+  it('is on by default, a boolean, and personal', () => {
+    expect(DEFAULT_SETTINGS.ignoreHiddenFolders).toBe(true);
+    expect(isValidSetting('ignoreHiddenFolders', false)).toBe(true);
+    expect(isValidSetting('ignoreHiddenFolders', 'no')).toBe(false);
+    expect(isValidSetting('ignoreHiddenFolders', 0)).toBe(false);
+    expect(isValidSetting('ignoreHiddenFolders', null)).toBe(false);
+    expect(SHARED_SETTINGS).not.toContain('ignoreHiddenFolders');
+  });
+});
+
 describe('isSettingKey', () => {
   it('only accepts own setting names', () => {
     expect(isSettingKey('pageSpacing')).toBe(true);

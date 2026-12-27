@@ -270,7 +270,22 @@ describe('addFolderToLibrary', () => {
       expect(seen.every((progress) => progress.folder === undefined)).toBe(true);
     });
 
-    it('does nothing for an empty pick', async () => {
+    it('skips the folders starting with a dot, and walks them once the active user turned the option off', async () => {
+    const root = await folderWith(['a.cbz']);
+    for (const hidden of ['.cache', '.deletedBySkeudenn']) {
+      await mkdir(path.join(root, hidden));
+      await writeFile(path.join(root, hidden, 'b.cbz'), '');
+    }
+
+    expect(await addFolderToLibrary(deps, [root], NO_WATCH, () => undefined)).toMatchObject({ added: 1, total: 1 });
+
+    deps.settings.set('ignoreHiddenFolders', false);
+    // The parking folder is skipped whatever the option says.
+    expect(await addFolderToLibrary(deps, [root], NO_WATCH, () => undefined)).toMatchObject({ added: 1, skipped: 1, total: 2 });
+    expect(repo.list().map((entry) => path.relative(root, entry.path)).sort()).toEqual(['.cache' + path.sep + 'b.cbz', 'a.cbz']);
+  });
+
+  it('does nothing for an empty pick', async () => {
       expect(await addFolderToLibrary(deps, [], WATCH, () => undefined)).toEqual({ status: 'cancelled' });
     });
   });
