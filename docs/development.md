@@ -2,7 +2,7 @@
 
 ## Prerequisites
 
-- Node.js 24 (see `.nvmrc`; every CI workflow uses Node 24 too). The app runs on the Node embedded in Electron (Electron 44 ships Node 24.x, see `node_version` in Electron's `DEPS`), and `node:sqlite`, which is still young, changes between Node releases: running the tests on the same major keeps them faithful to what the packaged app does. When bumping Electron, check its embedded Node major and keep `.nvmrc` and the `node-version` of the workflows in line. Electron Forge 8 needs Node 22.13 or later, which Node 24 satisfies.
+- Node.js 24 (see `.nvmrc`; every CI workflow uses Node 24 too). The app runs on the Node embedded in Electron (Electron 45 ships Node 24.x, see `node_version` in Electron's `DEPS`), and `node:sqlite`, which is still young, changes between Node releases: running the tests on the same major keeps them faithful to what the packaged app does. When bumping Electron, check its embedded Node major and keep `.nvmrc` and the `node-version` of the workflows in line. Electron Forge 8 needs Node 22.13 or later, which Node 24 satisfies.
 - npm (the repository ships a `package-lock.json`).
 
 ## Line endings
@@ -118,7 +118,7 @@ The API reference covers the modules listed in `typedoc.json`'s `entryPoints`. E
 
 As of 2026-12-19, `npm audit --omit=dev` (the production tree) reports nothing, and `npm audit` (the full tree) reports 19 findings (1 critical, 1 high, 17 moderate), all in development dependencies, none of them in the packaged app nor reachable by a file or an answer the app handles:
 
-- **`electron`** (GHSA-jr5w-w6x2-84p9: Electron releases before 44.9.1 still trust the compromised eMudhra intermediate certificates) is fixed: `electron` is a development dependency, but it is the runtime the packaged app runs on, and the main process's requests (metadata lookup, update check) go through Chromium's certificate store, so it is pinned to `44.11.6` (44.11.2 also dropped the revoked RSA intermediates). The pin stays exact, so a new Electron version is a deliberate bump of it, not `npm audit fix` nor a routine minor update.
+- **`electron`** (GHSA-jr5w-w6x2-84p9: Electron releases before 44.9.1 still trust the compromised eMudhra intermediate certificates) is fixed: `electron` is a development dependency, but it is the runtime the packaged app runs on, and the main process's requests (metadata lookup, update check) go through Chromium's certificate store, so it is pinned to `45.8.2` (the fix landed in 44.9.1, and 44.11.2 also dropped the revoked RSA intermediates). The pin stays exact, so a new Electron version is a deliberate bump of it, not `npm audit fix` nor a routine minor update.
 - **Docs tooling**, never shipped: `vite` (the critical one, GHSA on the network-exposed dev server, and the `launch-editor` and `server.fs` advisories) and `esbuild` through `vitepress` 1.x, which bundles its own Vite 5 (`node_modules/vitepress/node_modules/vite`: the project's own Vite is 8.4.4 and is clean). The advisories only concern the dev server, `npm run docs:dev`, and the published site is static; no fix until VitePress 2 leaves pre-release. `minimatch` through `typedoc` and its `typedoc-plugin-markdown`/`typedoc-vitepress-theme` plugins (`npm audit` proposes downgrading them across majors, to TypeDoc 0.23: not an option), which only read the project's own sources and Markdown.
 - **Packaging tooling**, never shipped: `tar` (high) through `node-gyp` 12, itself used by `@electron/rebuild` (`@electron-forge/core-utils`) to download headers and rebuild native modules: the fix is `tar` 8, which `node-gyp` 12 (`tar@^7.5`) doesn't accept yet, and the tool is only fed Node's and Electron's own archives. `glob`, `rimraf` and `@electron/asar` through `electron-winstaller` (`@electron-forge/maker-squirrel`) and `electron-installer-debian`/`electron-installer-redhat` (the deb and rpm makers), which only read the project's own build output; `npm audit` proposes downgrading Squirrel's maker to 7.3.0: not an option.
 
@@ -130,7 +130,6 @@ Upgrading Electron Forge to 8 removed the `extract-zip` findings (`@electron/pac
 
 Majors deliberately left behind:
 
-- `electron` 45: the pin is a deliberate bump, as its own change (see above).
 - `i18next` 27 and `react-i18next` 18: to be done together, as their own change.
 - `jsdom` 31 (tests only).
 - `@tensorflow/tfjs` stays on `~4.11.0` (4.22 exists), the range `upscaler` itself requires.

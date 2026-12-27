@@ -61,7 +61,7 @@
     "@types/react-dom": "^19.3.0",
     "@types/yazl": "^3.3.1",
     "@vitejs/plugin-react": "^6.3.1",
-    "electron": "44.11.6",
+    "electron": "45.8.2",
     "eslint": "^10.17.0",
     "eslint-import-resolver-typescript": "^4.4.6",
     "eslint-plugin-import-x": "^4.20.4",
