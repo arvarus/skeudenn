@@ -131,7 +131,6 @@ Upgrading Electron Forge to 8 removed the `extract-zip` findings (`@electron/pac
 Majors deliberately left behind:
 
 - `electron` 45: the pin is a deliberate bump, as its own change (see above).
-- `i18next` 27 and `react-i18next` 18: to be done together, as their own change.
 - `jsdom` 31 (tests only).
 - `@tensorflow/tfjs` stays on `~4.11.0` (4.22 exists), the range `upscaler` itself requires.
 - TypeScript 7 and `@types/node` 26: not needed by any fix, to be done as their own change (`@types/node` follows the Node version of Electron's runtime, 24).
