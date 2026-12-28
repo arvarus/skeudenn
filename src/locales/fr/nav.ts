@@ -23,6 +23,15 @@ const nav: Translation<typeof en> = {
   syncStopping: 'Arrêt en cours…',
   syncStopped: 'Synchronisation arrêtée',
   syncCount: '{{processed}} / {{total}}',
+  runOpen: 'Ouvrir « {{action}} »',
+  runStop: 'Arrêter « {{action}} »',
+  runDismiss: 'Fermer',
+  runOutcome: {
+    done: '{{action}} : terminé',
+    stopped: '{{action}} : arrêté',
+    failed: '{{action}} : échec',
+    review: '{{action}} : à vérifier',
+  },
   syncStep: 'Étape {{index}}/{{count}} : {{name}}',
   syncSteps: {
     scan: 'parcours de {{folder}}',

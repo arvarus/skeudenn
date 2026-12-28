@@ -4,11 +4,24 @@ import { useTranslation } from 'react-i18next';
 
 import { FailureDetail, RunDialog, RunReport } from '@/components/run-dialog';
 import { Button } from '@/components/ui/button';
-import { useRun } from '@/hooks/use-run';
+import { useRunSession } from '@/hooks/use-run-session';
+import { settleFailed, type Settled } from '@/lib/run-store';
 import { formatFileSize } from '@/lib/utils';
 import type { CleanupAnalysisResult, CleanupResult } from '@/shared/library';
 
 type Analysis = Extract<CleanupAnalysisResult, { status: 'ok' }>;
+type Done = Extract<CleanupResult, { status: 'ok' }>;
+
+/** What the dialog shows, kept in the run store: the analysis, whether it was stopped, the end of the rewrite, the last refusal. */
+interface View {
+  analysis: Analysis | null;
+  /** The analysis was stopped: the report says nothing was changed. */
+  analysisStopped: boolean;
+  result: Done | null;
+  error: string | null;
+}
+
+const INITIAL_VIEW: View = { analysis: null, analysisStopped: false, result: null, error: null };
 
 /** Stops the cleanup's own step (the analysis doesn't take the run lock, so `cancelRun()` could stop another run). */
 const cancelCleanup = () => window.skeudenn.library.cancelCleanup();
@@ -17,32 +30,45 @@ const cancelCleanup = () => window.skeudenn.library.cancelCleanup();
  * Cleans the books of the files that are not images, in the {@link RunDialog}: the analysis (`ids`, the
  * whole library when empty) starts with the "Analyser" button and shows what each kind of file would cost,
  * lets the user untick the kinds to keep, and only then rewrites the archives. Only CBZ can be rewritten;
- * the others are counted as skipped. Either run shows its progress and can be stopped: a stopped analysis
- * offers no partial plan, a stopped rewrite reports what was done until then.
+ * the others are counted as skipped. Either run shows its progress and can be stopped or sent to the
+ * background: a stopped analysis offers no partial plan, a stopped rewrite reports what was done until then,
+ * and an analysis that ends in the background leaves the dialog on its plan (the sidebar says it is ready),
+ * which reopening shows.
  */
 export function CleanupDialog({ ids, onClose }: { ids: string[]; onClose: () => void }) {
   const { t } = useTranslation(['library', 'common']);
-  const run = useRun({ cancel: cancelCleanup });
-  const [analysis, setAnalysis] = useState<Analysis | null>(null);
-  // The analysis was stopped: the report says nothing was changed.
-  const [analysisStopped, setAnalysisStopped] = useState(false);
-  const [result, setResult] = useState<Extract<CleanupResult, { status: 'ok' }> | null>(null);
+  const session = useRunSession('cleanup', INITIAL_VIEW, { cancel: cancelCleanup });
+  const { analysis, analysisStopped, result, error } = session.view;
   // The kinds of files (extensions) the user wants to keep.
   const [kept, setKept] = useState<ReadonlySet<string>>(new Set());
   // The kinds whose list of books is unfolded.
   const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set());
-  const [error, setError] = useState<string | null>(null);
 
-  const analyze = async () => {
-    setError(null);
-    try {
-      const outcome = await run.start(() => window.skeudenn.library.analyzeCleanup(ids));
-      if (outcome.status === 'error') setError(outcome.message);
-      else if (outcome.status === 'cancelled') setAnalysisStopped(true);
-      else setAnalysis(outcome);
-    } catch {
-      setError(t('library:cleanupFailed'));
-    }
+  const analyze = () => {
+    session.patch({ error: null });
+    void session.start(
+      () => window.skeudenn.library.analyzeCleanup(ids),
+      t('library:cleanupAnalyzing'),
+      (outcome, view): Settled<View> => {
+        if (!outcome.ok) return settleFailed(view, t('library:cleanupFailed'));
+        const answer = outcome.value;
+        if (answer.status === 'error') return settleFailed(view, answer.message);
+        if (answer.status === 'cancelled') {
+          return {
+            view: { ...view, analysisStopped: true },
+            outcome: { status: 'stopped', message: t('library:cleanupAnalysisStopped') },
+          };
+        }
+        const message =
+          answer.groups.length === 0
+            ? t('library:cleanupNothing')
+            : t('library:cleanupSummary', { books: answer.booksWithJunk, scanned: answer.scanned });
+        return {
+          view: { ...view, analysis: answer },
+          outcome: { status: answer.groups.length === 0 ? 'done' : 'review', message },
+        };
+      },
+    );
   };
 
   const toRemove = analysis?.groups.filter((group) => !kept.has(group.extension)) ?? [];
@@ -63,16 +89,28 @@ export function CleanupDialog({ ids, onClose }: { ids: string[]; onClose: () => 
       return next;
     });
 
-  const apply = async () => {
+  const apply = () => {
     if (!analysis) return;
-    setError(null);
-    try {
-      const outcome = await run.start(() => window.skeudenn.library.applyCleanup(analysis.token, [...kept]));
-      if (outcome.status === 'error') setError(outcome.message);
-      else setResult(outcome);
-    } catch {
-      setError(t('library:cleanupFailed'));
-    }
+    session.patch({ error: null });
+    void session.start(
+      () => window.skeudenn.library.applyCleanup(analysis.token, [...kept]),
+      t('library:cleanupApplying'),
+      (outcome, view): Settled<View> => {
+        if (!outcome.ok) return settleFailed(view, t('library:cleanupFailed'));
+        const answer = outcome.value;
+        if (answer.status === 'error') return settleFailed(view, answer.message);
+        const summary = t('library:cleanupDone', {
+          books: answer.cleaned,
+          files: answer.filesRemoved,
+          size: formatFileSize(answer.bytesFreed),
+        });
+        const problem = answer.failed > 0 ? [t('library:cleanupRewriteFailed', { count: answer.failed })] : [];
+        return {
+          view: { ...view, result: answer },
+          outcome: { status: answer.cancelled ? 'stopped' : 'done', message: [summary, ...problem].join(' · ') },
+        };
+      },
+    );
   };
 
   const finished = result !== null;
@@ -84,15 +122,16 @@ export function CleanupDialog({ ids, onClose }: { ids: string[]; onClose: () => 
     <RunDialog
       title={t('library:cleanupTitle')}
       description={t('library:cleanupIntro')}
-      run={run}
-      progressLabel={analysis ? t('library:cleanupApplying') : t('library:cleanupAnalyzing')}
+      run={session.run}
+      progressLabel={session.label}
       error={error}
       onClose={onClose}
+      onBackground={onClose}
       actions={
         stage === 'intro' ? (
-          <Button onClick={() => void analyze()}>{t('library:cleanupAnalyze')}</Button>
+          <Button onClick={analyze}>{t('library:cleanupAnalyze')}</Button>
         ) : stage === 'choice' && !nothingToClean ? (
-          <Button onClick={() => void apply()} disabled={filesToRemove === 0}>
+          <Button onClick={apply} disabled={filesToRemove === 0}>
             {t('library:cleanupApply', { count: filesToRemove, size: formatFileSize(sizeToRemove) })}
           </Button>
         ) : undefined

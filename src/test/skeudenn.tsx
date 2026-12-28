@@ -12,6 +12,7 @@ import type { ReactElement } from 'react';
 import { I18nextProvider } from 'react-i18next';
 
 import type { SkeudennApi } from '@/preload';
+import { appRuns } from '@/lib/app-runs';
 import { applyLanguage, i18n } from '@/shared/i18n';
 
 /** The methods a test fakes: any subset of each namespace of {@link SkeudennApi}. */
@@ -62,10 +63,12 @@ installSkeudenn();
 
 /**
  * Renders `ui` in French (the language the tests assert on) with `fake` installed as
- * `window.skeudenn`. Pair it with `cleanup` from Testing Library in an `afterEach`.
+ * `window.skeudenn`, and the run store (`appRuns`) emptied. Pair it with `cleanup` from Testing Library in an `afterEach`.
  */
 export function renderWithSkeudenn(ui: ReactElement, fake: FakeSkeudenn = {}): RenderResult {
   installSkeudenn(fake);
+  // The run store is shared by the whole file: what a previous test left must not leak into this one.
+  appRuns.reset();
   applyLanguage('fr');
   return render(<I18nextProvider i18n={i18n}>{ui}</I18nextProvider>);
 }

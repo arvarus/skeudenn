@@ -1,7 +1,10 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { I18nextProvider } from 'react-i18next';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { appRuns } from '@/lib/app-runs';
+import { i18n } from '@/shared/i18n';
 import type { ConvertDeflate64Result, Deflate64CountResult, OrganizeResult, ResyncResult } from '@/shared/library';
 import { deferred, scanProgressChannel } from '@/test/runs';
 import { renderWithSkeudenn, type FakeSkeudenn } from '@/test/skeudenn';
@@ -173,5 +176,122 @@ describe('ResyncDialog', () => {
     push({ phase: 'done', processed: 0, total: 0, currentFile: '', step: { ...step, index: 4 } });
     await waitFor(() => expect(screen.getByText('La resynchronisation est terminée.')).toBeTruthy());
     expect(resync).not.toHaveBeenCalled();
+  });
+});
+
+describe('a run sent to the background', () => {
+  const wrap = (ui: React.ReactElement) => <I18nextProvider i18n={i18n}>{ui}</I18nextProvider>;
+
+  it('keeps going without its dialog, is followed by the store, and shows its report when the dialog comes back', async () => {
+    const pending = deferred<OrganizeResult>();
+    const countUnorganized = vi.fn(async () => ({ status: 'ok' as const, count: 3, folder: '/organized' }));
+    const onClose = vi.fn();
+    const channel = scanProgressChannel();
+    const dialog = <OrganizeAllDialog onClose={onClose} />;
+    const view = renderWithSkeudenn(dialog, {
+      library: { onScanProgress: channel.onScanProgress, countUnorganized, organizeAll: vi.fn(() => pending.promise) },
+      settings: { getAll: vi.fn(async () => ({})) as never },
+    });
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Déplacer' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Exécuter en arrière-plan' }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    // The page closes the dialog; the run is still the store's.
+    view.rerender(wrap(<></>));
+    channel.push({ phase: 'importing', processed: 2, total: 3, currentFile: '/lib/Tintin.cbz' });
+    expect(appRuns.getSession()).toMatchObject({ action: 'organizeAll', step: { label: expect.any(String), progress: { processed: 2 } } });
+    expect(appRuns.getSession()?.outcome).toBeNull();
+
+    await act(async () => pending.resolve({ status: 'ok', moved: 3, failed: 0, cancelled: false }));
+    expect(appRuns.getSession()).toMatchObject({ step: null, outcome: { status: 'done', message: '3 BD déplacées' } });
+
+    // Reopened from the sidebar: no new count, straight to the report.
+    expect(appRuns.reopen()).toBe(true);
+    view.rerender(wrap(dialog));
+    expect(screen.getByText('3 BD déplacées')).toBeTruthy();
+    expect(countUnorganized).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('button', { name: 'Déplacer' })).toBeNull();
+  });
+
+  it('reopens on the running step, with its live progress and its stop', async () => {
+    const pending = deferred<OrganizeResult>();
+    const cancelRun = vi.fn(async () => true);
+    const channel = scanProgressChannel();
+    const dialog = <OrganizeAllDialog onClose={vi.fn()} />;
+    const view = renderWithSkeudenn(dialog, {
+      library: {
+        onScanProgress: channel.onScanProgress,
+        countUnorganized: vi.fn(async () => ({ status: 'ok' as const, count: 3, folder: '/organized' })),
+        organizeAll: vi.fn(() => pending.promise),
+        cancelRun,
+      },
+      settings: { getAll: vi.fn(async () => ({})) as never },
+    });
+    fireEvent.click(await screen.findByRole('button', { name: 'Déplacer' }));
+    view.rerender(wrap(<></>));
+    view.rerender(wrap(dialog));
+
+    channel.push({ phase: 'importing', processed: 1, total: 3, currentFile: '/lib/Spirou.cbz' });
+    expect(screen.getByText(/1 \/ 3 · Spirou\.cbz/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Arrêter/ }));
+    expect(cancelRun).toHaveBeenCalledTimes(1);
+    await act(async () => pending.resolve({ status: 'ok', moved: 1, failed: 0, cancelled: true }));
+    expect(screen.getByText(/Arrêté avant la fin/)).toBeTruthy();
+    // The dialog was there when it ended: nothing is left for the sidebar.
+    expect(appRuns.getSession()?.outcome).toBeNull();
+  });
+
+  it('leaves a chained action ready for review, and reopens on its next step', async () => {
+    const check = deferred<Deflate64CountResult>();
+    const dialog = <Deflate64Dialog onClose={vi.fn()} />;
+    const view = renderWithSkeudenn(dialog, { library: { countDeflate64: vi.fn(() => check.promise) } });
+    fireEvent.click(screen.getByRole('button', { name: 'Vérifier' }));
+    view.rerender(wrap(<></>));
+
+    await act(async () => check.resolve({ status: 'ok', count: 2 }));
+    expect(appRuns.getSession()?.outcome).toMatchObject({ status: 'review', message: expect.stringContaining('2 CBZ') });
+
+    appRuns.reopen();
+    view.rerender(wrap(dialog));
+    expect(screen.getByText(/2 CBZ utilisent la compression Deflate64/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Convertir' })).toBeTruthy();
+  });
+
+  it('offers to move the comics added by a resynchronization when its dialog comes back on the report', async () => {
+    const pending = deferred<ResyncResult>();
+    const organize = vi.fn(async () => ({ status: 'ok' as const, moved: 2, failed: 0, cancelled: false }));
+    const dialog = <ResyncDialog onClose={vi.fn()} />;
+    const view = renderWithSkeudenn(dialog, {
+      library: { resyncStatus: vi.fn(async () => null), resync: vi.fn(() => pending.promise), organize },
+      settings: { getAll: vi.fn(async () => ({})) as never },
+    });
+    fireEvent.click(await screen.findByRole('button', { name: 'Démarrer' }));
+    view.rerender(wrap(<></>));
+
+    await act(async () =>
+      pending.resolve({
+        status: 'ok',
+        added: 2,
+        removed: 0,
+        failed: 0,
+        failures: [],
+        unreachable: 0,
+        nfoWritten: 0,
+        coversExtracted: 0,
+        finishedAt: '2026-01-01T00:00:00.000Z',
+        cancelled: false,
+        organization: { moved: 0, failed: 0, pending: { token: 'abc', count: 2, folder: '/organized' } },
+      }),
+    );
+    expect(appRuns.getSession()?.outcome).toMatchObject({ status: 'done', message: '2 ajoutée(s) · 0 retirée(s)' });
+    expect(screen.queryByText('Organiser ces BD ?')).toBeNull();
+
+    appRuns.reopen();
+    view.rerender(wrap(dialog));
+    expect(await screen.findByText('Organiser ces BD ?')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Déplacer' }));
+    await waitFor(() => expect(organize).toHaveBeenCalledWith('abc'));
+    expect(await screen.findByText(/2 déplacées dans le dossier organisé/)).toBeTruthy();
   });
 });

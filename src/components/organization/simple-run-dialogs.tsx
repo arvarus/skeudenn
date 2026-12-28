@@ -13,6 +13,7 @@ export function OrganizeAllDialog({ onClose }: ActionDialogProps) {
   const { t } = useTranslation('settings', { keyPrefix: 'library' });
   return (
     <CountedRunDialog
+      action="organizeAll"
       title={t('actions.organizeAll.title')}
       description={t('organizeAllHint')}
       count={() => window.skeudenn.library.countUnorganized()}
@@ -36,6 +37,7 @@ export function ConvertCbrDialog({ onClose }: ActionDialogProps) {
   const { t } = useTranslation('settings', { keyPrefix: 'library' });
   return (
     <CountedRunDialog
+      action="convertCbr"
       title={t('actions.convertCbr.title')}
       description={t('convertCbrHint')}
       count={() => window.skeudenn.library.countConvertible()}
@@ -59,6 +61,7 @@ export function EmptyDeletedDialog({ onClose }: ActionDialogProps) {
   const { t } = useTranslation('settings', { keyPrefix: 'library' });
   return (
     <CountedRunDialog
+      action="emptyDeleted"
       title={t('actions.emptyDeleted.title')}
       description={t('emptyDeletedHint')}
       count={() => window.skeudenn.library.countConvertible()}
@@ -84,6 +87,7 @@ export function CleanFoldersDialog({ onClose }: ActionDialogProps) {
   const { t } = useTranslation('settings', { keyPrefix: 'library' });
   return (
     <CountedRunDialog
+      action="cleanFolders"
       title={t('actions.cleanFolders.title')}
       description={t('cleanFoldersHint')}
       count={() => window.skeudenn.library.countOrphanFolders()}

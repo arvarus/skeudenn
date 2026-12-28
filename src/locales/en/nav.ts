@@ -21,6 +21,15 @@ export default {
   syncStopping: 'Stopping…',
   syncStopped: 'Synchronization stopped',
   syncCount: '{{processed}} / {{total}}',
+  runOpen: 'Open “{{action}}”',
+  runStop: 'Stop “{{action}}”',
+  runDismiss: 'Dismiss',
+  runOutcome: {
+    done: '{{action}}: done',
+    stopped: '{{action}}: stopped',
+    failed: '{{action}}: failed',
+    review: '{{action}}: ready for review',
+  },
   syncStep: 'Step {{index}}/{{count}}: {{name}}',
   syncSteps: {
     scan: 'looking through {{folder}}',

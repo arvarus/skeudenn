@@ -1,6 +1,8 @@
 /**
  * The state of a run over the library files started from a dialog: whether it runs, its progress,
- * and the stop request, for `RunDialog` (`src/components/run-dialog.tsx`).
+ * and the stop request, for `RunDialog` (`src/components/run-dialog.tsx`). It keeps that state in the
+ * component, so such a run can't go to the background: the actions of Paramètres › Organisation use
+ * `useRunSession()` (ADR 0036) and only the scanned-PDF conversion dialog still uses this.
  * @module
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
