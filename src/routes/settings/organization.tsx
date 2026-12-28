@@ -1,6 +1,6 @@
 import { Navigate, createFileRoute } from '@tanstack/react-router';
 import { Copy, Eraser, FileArchive, FolderMinus, FolderTree, RefreshCw, Trash2, Wrench, type LucideIcon } from 'lucide-react';
-import { useState, type ComponentType } from 'react';
+import { useEffect, useState, type ComponentType } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { CleanupDialog } from '@/components/cleanup-dialog';
@@ -17,9 +17,12 @@ import {
 import { SettingCheckbox } from '@/components/setting-checkbox';
 import { SETTINGS_SELECT_CLASS, SettingsSection } from '@/components/settings-section';
 import { Button } from '@/components/ui/button';
+import { appRuns } from '@/lib/app-runs';
 import { resyncStepLabel } from '@/lib/resync-step';
+import type { RunAction } from '@/lib/run-store';
 import { isOrganizationOn } from '@/lib/settings-nav';
 import { useLibrary } from '@/hooks/use-library';
+import { useRunSnapshot } from '@/hooks/use-run-session';
 import { useScanProgress } from '@/hooks/use-scan-progress';
 import { useSettings } from '@/hooks/use-settings';
 import { formatArticleList, isArticleList, parseArticleList } from '@/shared/articles';
@@ -47,7 +50,12 @@ export const Route = createFileRoute('/settings/organization')({
 /** The page only exists while the organized library is enabled (Paramètres › Bibliothèque). */
 function OrganizationSettingsGuard() {
   const { settings } = useSettings();
-  return isOrganizationOn(settings) ? <OrganizationSettingsPage /> : <Navigate to="/settings/library" replace />;
+  const on = isOrganizationOn(settings);
+  // A dialog the sidebar asked to reopen can't open on a page that redirects: don't keep it for a later visit.
+  useEffect(() => {
+    if (!on) appRuns.acknowledgeReopen();
+  }, [on]);
+  return on ? <OrganizationSettingsPage /> : <Navigate to="/settings/library" replace />;
 }
 
 /** The actions of the page, in the order they are listed; each opens its dialog. */
@@ -62,7 +70,7 @@ const ACTIONS = [
   { id: 'emptyDeleted', icon: Trash2, needsFolder: true },
 ] as const satisfies readonly { id: string; icon: LucideIcon; needsFolder: boolean }[];
 
-type ActionId = (typeof ACTIONS)[number]['id'];
+type ActionId = RunAction;
 
 /** The dialogs that take nothing but `onClose`; the cleanup and the duplicates get their books from the page. */
 const SIMPLE_DIALOGS: Partial<Record<ActionId, ComponentType<ActionDialogProps>>> = {
@@ -77,7 +85,10 @@ const SIMPLE_DIALOGS: Partial<Record<ActionId, ComponentType<ActionDialogProps>>
 /**
  * How the library's files are laid out, shared by every user, then the maintenance actions. The folder the
  * files are moved to is each user's own choice (Paramètres › Bibliothèque). Each action runs in its own
- * dialog (`RunDialog`): description and start, progress and stop, then the report.
+ * dialog (`RunDialog`): description and start, progress, stop or "run in the background", then the report.
+ * The state of a run lives in the run store (`appRuns`), not in the dialog, so the sidebar's panel can show
+ * a run sent to the background and ask this page to reopen its dialog (`useRunSnapshot().reopen`), from any
+ * page.
  */
 function OrganizationSettingsPage() {
   const { t, i18n } = useTranslation('settings', { keyPrefix: 'library' });
@@ -89,6 +100,13 @@ function OrganizationSettingsPage() {
   const busy = progress !== null;
   const resyncStep = progress?.step ?? null;
   const [openAction, setOpenAction] = useState<ActionId | null>(null);
+  // The sidebar's panel asks for the dialog of the run it shows (a run in the background, or how it ended).
+  const { reopen } = useRunSnapshot();
+  // React's "adjust state while rendering" pattern, then the request is taken.
+  if (reopen !== null && openAction !== reopen) setOpenAction(reopen);
+  useEffect(() => {
+    if (reopen !== null) appRuns.acknowledgeReopen();
+  }, [reopen]);
   const organizationReady = settings.libraryOrganization !== 'off' && Boolean(settings.libraryOrganizationFolder);
 
   const lastResync = settings.lastResyncAt
@@ -192,7 +210,11 @@ function OrganizationSettingsPage() {
                 variant="outline"
                 size="sm"
                 aria-label={t('actionsOpenLabel', { action: t(`actions.${id}.title`) })}
-                onClick={() => setOpenAction(id)}
+                onClick={() => {
+                  // A fresh start: what an earlier run left is dropped, a step still going is followed.
+                  appRuns.begin();
+                  setOpenAction(id);
+                }}
                 disabled={disabled(id, needsFolder)}
               >
                 {t('actionsOpen')}

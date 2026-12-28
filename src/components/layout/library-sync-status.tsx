@@ -1,12 +1,16 @@
+import { useNavigate } from '@tanstack/react-router';
 import { CircleStop, RefreshCw } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { useConfirm } from '@/components/confirm-dialog';
+import { RunPanel } from '@/components/layout/run-panel';
 import { Progress } from '@/components/ui/progress';
 import { useOrganizationOffer } from '@/hooks/use-organization-offer';
+import { useRunSnapshot } from '@/hooks/use-run-session';
 import { useScanProgress } from '@/hooks/use-scan-progress';
 import { useSettings } from '@/hooks/use-settings';
+import { appRuns } from '@/lib/app-runs';
 import { resyncStepLabel } from '@/lib/resync-step';
 import { cn } from '@/lib/utils';
 import type { OrganizationOutcome } from '@/shared/library';
@@ -28,12 +32,20 @@ function takeStartupOrganization(): Promise<OrganizationOutcome | null> {
  * resynchronization. Its icon starts a resynchronization, and a stop button ends the one running. It
  * also follows up on the organization after the resynchronization started at launch (the move it offers).
  * The rail keeps only the icon, which stops a running resynchronization.
+ *
+ * The run of an action of Paramètres › Organisation (`appRuns`, ADR 0036) takes the panel over, whichever
+ * page is shown: while a step runs it shows the action's name, its step and progress with a stop button
+ * for any kind of run, and once a step ended with its dialog closed (sent to the background) how it ended,
+ * until it is dismissed or another run starts. Clicking it goes to Paramètres › Organisation, which reopens
+ * the action's dialog on the run's state.
  */
 export function LibrarySyncStatus({ collapsed }: { collapsed: boolean }) {
   const { t, i18n } = useTranslation('nav');
   const { settings } = useSettings();
   const progress = useScanProgress();
   const { confirm, dialog } = useConfirm();
+  const { session } = useRunSnapshot();
+  const navigate = useNavigate();
   const offerOrganization = useOrganizationOffer(confirm);
   // From the click until the run answers: its first progress may take a moment to arrive.
   const [starting, setStarting] = useState(false);
@@ -68,6 +80,7 @@ export function LibrarySyncStatus({ collapsed }: { collapsed: boolean }) {
 
   const start = async () => {
     setOutcome(null);
+    appRuns.dismiss();
     setStarting(true);
     const result = await window.skeudenn.library.resync();
     setStarting(false);
@@ -106,6 +119,36 @@ export function LibrarySyncStatus({ collapsed }: { collapsed: boolean }) {
         : t('syncNever')));
 
   const iconButtonClass = 'rounded-sm p-0.5 hover:bg-accent hover:text-accent-foreground disabled:pointer-events-none';
+
+  // A step of an Organisation action running, or its outcome (unless another run is going: that one shows).
+  if (session && (session.step || (session.outcome && !running))) {
+    return (
+      <>
+        <RunPanel
+          session={session}
+          collapsed={collapsed}
+          leading={
+            <button
+              type="button"
+              className={cn(iconButtonClass, 'shrink-0')}
+              aria-label={t('syncStart')}
+              title={t('syncStart')}
+              disabled={Boolean(session.step)}
+              onClick={() => void start()}
+            >
+              <RefreshCw className={cn('size-3.5', session.step && 'animate-spin')} />
+            </button>
+          }
+          onOpen={() => {
+            if (appRuns.reopen()) void navigate({ to: '/settings/organization' });
+          }}
+          onStop={() => appRuns.stop()}
+          onDismiss={() => appRuns.dismiss()}
+        />
+        {dialog}
+      </>
+    );
+  }
 
   if (collapsed) {
     return (

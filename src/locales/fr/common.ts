@@ -18,6 +18,7 @@ const common: Translation<typeof en> = {
   run: {
     start: 'Démarrer',
     stop: 'Arrêter',
+    background: 'Exécuter en arrière-plan',
     stopping: 'Arrêt en cours…',
     stopped: 'Arrêté avant la fin : ce qui n’avait pas encore été atteint est resté tel quel.',
     failed: 'L’opération a échoué.',

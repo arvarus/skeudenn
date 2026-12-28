@@ -1,11 +1,11 @@
-import { ChevronDown, ChevronRight, CircleStop } from 'lucide-react';
+import { ChevronDown, ChevronRight, CircleStop, Minimize2 } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { RunProgress } from '@/components/run-progress';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
-import type { Run } from '@/hooks/use-run';
+import type { RunStatus } from '@/hooks/use-run-session';
 import { resyncStepLabel } from '@/lib/resync-step';
 import type { ScanFailure, ScanProgress } from '@/shared/library';
 
@@ -90,7 +90,9 @@ export function RunReport({
  * the buttons give way to its progress (`progressLabel`, the step of a resynchronization, the gauge and
  * the file in hand) and an "Arrêter" button, and the dialog can't be closed: Escape, the backdrop and
  * the cross do nothing, so a run is never left going without its window. `progressCount` words the count
- * under the gauge when it isn't "n / total" books.
+ * under the gauge when it isn't "n / total" books. With `onBackground`, a "Run in the background" button
+ * comes before "Arrêter": the caller closes the dialog and the run goes on, followed from the sidebar
+ * (ADR 0036; it needs the run's state to live outside the dialog, see `useRunSession()`).
  */
 export function RunDialog({
   title,
@@ -101,12 +103,13 @@ export function RunDialog({
   error,
   actions,
   onClose,
+  onBackground,
   children,
 }: {
   title: string;
   /** What the action does, under the title. */
   description: string;
-  run: Run;
+  run: RunStatus;
   /** What is running ("Organizing…"), above the progress. */
   progressLabel: string;
   /** The count under the gauge for a progress ("Page 12 / 48"), instead of "processed / total". */
@@ -116,6 +119,8 @@ export function RunDialog({
   /** The buttons of the step, shown when nothing runs (the dialog adds "Fermer"). */
   actions?: ReactNode;
   onClose: () => void;
+  /** Sends the running step to the background: closes the dialog without stopping it. The button is only offered when given. */
+  onBackground?: () => void;
   children?: ReactNode;
 }) {
   const { t } = useTranslation('common');
@@ -144,10 +149,18 @@ export function RunDialog({
 
       <div className="flex justify-end gap-2">
         {running ? (
-          <Button variant="outline" onClick={run.stop} disabled={stopping}>
-            <CircleStop />
-            {stopping ? t('run.stopping') : t('run.stop')}
-          </Button>
+          <>
+            {onBackground && (
+              <Button variant="outline" onClick={onBackground}>
+                <Minimize2 />
+                {t('run.background')}
+              </Button>
+            )}
+            <Button variant="outline" onClick={run.stop} disabled={stopping}>
+              <CircleStop />
+              {stopping ? t('run.stopping') : t('run.stop')}
+            </Button>
+          </>
         ) : (
           <>
             <Button variant={actions ? 'outline' : 'default'} onClick={onClose}>

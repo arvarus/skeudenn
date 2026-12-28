@@ -17,6 +17,7 @@ export default {
   run: {
     start: 'Start',
     stop: 'Stop',
+    background: 'Run in the background',
     stopping: 'Stopping…',
     stopped: 'Stopped before the end: what had not been reached yet was left as it was.',
     failed: 'The operation failed.',
