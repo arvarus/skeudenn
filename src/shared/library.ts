@@ -514,3 +514,34 @@ export const MAX_COVER_BYTES = 8 * 1024 * 1024;
 
 /** Outcome of replacing a book's cover. Same rationale as `ImportResult`. */
 export type SetCoverResult = { status: 'ok' } | { status: 'error'; message: string };
+
+/**
+ * Why a book's file is missing: `deleted` (the file is gone while its folder can be read) or
+ * `inaccessible` (unplugged drive, unreachable share, folder gone, permission or I/O error).
+ */
+export type MissingFileKind = 'deleted' | 'inaccessible';
+
+/** A book whose file the check at start-up didn't find. */
+export interface MissingBook {
+  id: string;
+  title: string;
+  /** For display only: the renderer never sends it back. */
+  path: string;
+  kind: MissingFileKind;
+}
+
+/** What `library:take-missing-files` hands to one window. */
+export interface MissingFiles {
+  /** Names this check in `library:remove-missing-files`. */
+  token: string;
+  books: MissingBook[];
+}
+
+/**
+ * Outcome of `library:remove-missing-files`: how many books left the library, and how many of those asked
+ * stayed because their file is back or their entry changed; `cancelled` when the run was stopped first.
+ */
+export type RemoveMissingResult =
+  | { status: 'ok'; removed: number; kept: number }
+  | { status: 'cancelled' }
+  | { status: 'error'; message: string };

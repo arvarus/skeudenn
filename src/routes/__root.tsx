@@ -3,6 +3,7 @@ import { Fragment, useRef } from 'react';
 
 import { AchievementToasts } from '@/components/achievement-toasts';
 import { ImageScanBar } from '@/components/layout/image-scan-bar';
+import { MissingFilesDialog } from '@/components/missing-files-dialog';
 import { Sidebar } from '@/components/layout/sidebar';
 import { UserChooser } from '@/components/user-chooser';
 import { UpdateToast } from '@/components/update-toast';
@@ -47,6 +48,7 @@ function RootLayout() {
         </Fragment>
       )}
       <UpdateToast />
+      <MissingFilesDialog />
       <UserChooser />
     </div>
   );

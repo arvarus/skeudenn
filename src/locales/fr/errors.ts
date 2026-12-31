@@ -47,6 +47,7 @@ const errors: Translation<typeof en> = {
     organizationOff: "L'organisation de la bibliothèque est désactivée, ou n'a pas de dossier.",
     organizationFolderUnreachable: 'Le dossier organisé est inaccessible : {{folder}}',
     organizationExpired: 'Ces BD ne peuvent plus être déplacées d’ici : ajoutez-les à nouveau ou resynchronisez.',
+    missingExpired: 'Cette liste de fichiers manquants n’est plus à jour : relancez l’application pour vérifier à nouveau.',
     cleanupExpired: 'Cette analyse n’est plus disponible : relancez-la.',
     cleanupRunning: 'Un nettoyage des livres est déjà en cours.',
     convertRunning: 'Une conversion (de CBR ou d’un PDF), ou le vidage du dossier des fichiers convertis, est déjà en cours.',

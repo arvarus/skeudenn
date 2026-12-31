@@ -74,13 +74,17 @@ const settings: Translation<typeof en> = {
     ignoreHiddenFoldersHint:
       'Activé par défaut. Les dossiers dont le nom commence par un point (.cache, .git, .Trash…) sont ignorés, à toute profondeur, lors de l’ajout de dossiers et de la resynchronisation. Désactivez-le pour lire aussi les bandes dessinées qu’ils contiennent. Les livres déjà dans la bibliothèque ne sont pas retirés quand vous le réactivez, et le dossier .deletedBySkeudenn est toujours ignoré.',
     removeFolder: 'Oublier ce dossier',
+    atStartup: 'Au démarrage',
+    checkMissingFiles: 'Rechercher les fichiers manquants au démarrage',
+    checkMissingFilesHint:
+      'Activé par défaut. Le retrait de la bibliothèque des livres dont le fichier est manquant vous est proposé ; rien n’est retiré sans votre confirmation.',
     unlinkedFolders: 'Dossiers à localiser',
     unlinkedHint:
       'La bibliothèque enregistre ses BD relativement à leur dossier, pour pouvoir s’ouvrir depuis un autre ordinateur ou un autre chemin. Ces dossiers ont été ajoutés ailleurs : indiquez où se trouve chacun sur cet ordinateur pour ouvrir ses BD, ou retirez de la liste un dossier dont vous n’avez plus besoin (ses BD restent dans la bibliothèque).',
     relinkFolder: 'Localiser ce dossier…',
     removeUnlinkedFolder: 'Retirer ce dossier de la liste',
     resync: 'Resynchronisation',
-    resyncHint: 'Ajoute les nouvelles BD trouvées dans vos dossiers (Paramètres › Bibliothèque) et retire de la bibliothèque celles dont le fichier n’existe plus, y compris les fichiers ajoutés un par un (avec leur progression, note, étiquettes et place dans les listes de lecture). Les fichiers de BD ne sont jamais touchés (un fichier .nfo manquant est écrit à côté de chaque BD), et un dossier ou répertoire illisible (disque débranché) est ignoré.',
+    resyncHint: 'Ajoute les nouvelles BD trouvées dans vos dossiers (Paramètres › Bibliothèque) et retire de la bibliothèque celles dont le fichier n’existe plus, y compris les fichiers ajoutés un par un (avec leur progression, note, étiquettes et place dans les listes de lecture). Les fichiers de BD ne sont jamais touchés (un fichier .nfo manquant est écrit à côté de chaque BD), et un dossier ou répertoire illisible (disque débranché) est ignoré. La resynchronisation au démarrage ne fait qu’ajouter des BD : elle n’en retire aucune (voir Paramètres › Bibliothèque pour les fichiers manquants).',
     resyncRunning: 'Resynchronisation…',
     resyncOnStartup: 'Resynchroniser la bibliothèque au démarrage',
     lastResync: 'Dernière resynchronisation : {{date}}',

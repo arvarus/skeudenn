@@ -128,6 +128,15 @@ function LibrarySettingsPage() {
         />
       </SettingsSection>
 
+      <SettingsSection title={t('atStartup')}>
+        <SettingCheckbox
+          label={t('checkMissingFiles')}
+          hint={t('checkMissingFilesHint')}
+          checked={settings.checkMissingFilesOnStartup}
+          onChange={(checked) => update('checkMissingFilesOnStartup', checked)}
+        />
+      </SettingsSection>
+
       {status && <p className="text-sm text-destructive">{status.message}</p>}
 
       <SettingsSection title={t('organizedLibrary')}>
