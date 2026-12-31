@@ -10,7 +10,7 @@
  * splicing bytes, never by decoding and re-encoding it. Everything here runs in linear time.
  * @module
  */
-import { lstat, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { lstat, open, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import { SUPPORTED_COMIC_EXTENSIONS } from '../../shared/comic';
@@ -286,6 +286,41 @@ function scanTags(text: string): Tag[] | null {
 
 const isFactsElement = (tag: Tag) => tag.kind === 'empty' && tag.name === FACTS_ELEMENT;
 
+/** Whether only a byte order mark, whitespace, comments and processing instructions make up `prologue`. */
+function isPrologue(prologue: string): boolean {
+  // The UTF-8 byte order mark, as read one byte per character.
+  let from = prologue.startsWith('\xef\xbb\xbf') ? 3 : 0;
+  for (;;) {
+    while (' \t\r\n'.includes(prologue[from] ?? '-')) from++;
+    if (from === prologue.length) return true;
+    const closing = prologue.startsWith('<!--', from) ? '-->' : prologue.startsWith('<?', from) ? '?>' : null;
+    if (!closing) return false;
+    const end = prologue.indexOf(closing, from + 2);
+    if (end === -1) return false;
+    from = end + closing.length;
+  }
+}
+
+/**
+ * The closing tag of the document's root element, when there is a real one: nothing but a prologue before
+ * the first tag, every element closed in order, and that first element closed by the very last tag and
+ * only then. Null otherwise (markup inside plain text, several top-level elements, mismatched tags).
+ */
+function rootClosingTag(text: string, tags: Tag[]): Tag | null {
+  const root = tags[0];
+  if (root?.kind !== 'open' || !isPrologue(text.slice(0, root.start))) return null;
+  const opened: string[] = [];
+  for (const [index, tag] of tags.entries()) {
+    if (tag.kind === 'open') {
+      opened.push(tag.name);
+    } else if (tag.kind === 'close') {
+      if (opened.pop() !== tag.name) return null;
+      if (opened.length === 0) return index === tags.length - 1 ? tag : null;
+    }
+  }
+  return null;
+}
+
 /**
  * The archive facts a `.nfo` holds: its single `<skeudenn … />` element (outside comments and CDATA),
  * with the five values present and plausible. Null otherwise: several elements, a missing, repeated or
@@ -313,8 +348,8 @@ export function parseNfoFacts(text: string): ArchiveFacts | null {
  * is added just before the closing tag of the root element. Every other byte stays as it was: the file
  * is read one byte per character (Latin-1), so a position in the text is a position in the file whatever
  * its encoding, and nothing is re-encoded. Null when there is nothing to change or it isn't safe: UTF-16
- * or binary content, a malformed file, no root element closed at the end of its elements (plain text,
- * loose elements), or a result over `MAX_NFO_BYTES`.
+ * or binary content, a malformed file, no single root element holding all the others (plain text, loose
+ * or mismatched elements), or a result over `MAX_NFO_BYTES`. Plain text may follow the root (a link).
  */
 export function spliceNfoFacts(file: Buffer, facts: ArchiveFacts): Buffer | null {
   if (file.length > MAX_NFO_BYTES || file.includes(0)) return null;
@@ -329,11 +364,9 @@ export function spliceNfoFacts(file: Buffer, facts: ArchiveFacts): Buffer | null
     if (own.length === 1 && text.slice(own[0].start, own[0].end) === element) return null;
     edits = own.map((tag, index) => ({ start: tag.start, end: tag.end, text: index === 0 ? element : '' }));
   } else {
-    const root = tags.find((tag) => tag.kind !== 'close');
-    const last = tags.findLast((tag) => tag.kind === 'close');
-    // The last closing tag must be the root's, after its child elements: inside a value, the element would
-    // become part of it.
-    if (!root || !last || root.kind !== 'open' || root.name !== last.name) return null;
+    const last = rootClosingTag(text, tags);
+    // After the root's child elements: inside a value, the element would become part of it.
+    if (!last) return null;
     if (!text.slice(0, last.start).trimEnd().endsWith('>')) return null;
     const eol = text.includes('\r\n') ? '\r\n' : '\n';
     const ownLine = text[last.start - 1] === '\n';
@@ -468,14 +501,43 @@ function inTurn<T>(write: () => Promise<T>): Promise<T> {
   return result;
 }
 
+/** What tells that a file is still the one that was read; null when there is no regular file there. */
+async function fileState(file: string) {
+  const info = await lstat(file, { bigint: true }).catch(() => null);
+  return info?.isFile() ? info : null;
+}
+
+type FileState = NonNullable<Awaited<ReturnType<typeof fileState>>>;
+
+const sameFile = (before: FileState, now: FileState | null) =>
+  now !== null && now.ino === before.ino && now.size === before.size && now.mtimeNs === before.mtimeNs;
+
 /**
  * Writes `content` aside then renames it over `target`: `rename` replaces a symbolic link itself, where
  * `writeFile` would write through it into whatever it points at (a link planted in a folder of comics).
+ * A file being replaced gives its mode to the new one, which is flushed to disk before the rename; its
+ * owner, ACLs, extended attributes and hard links are not preserved (another name of the same file keeps
+ * the old content). `stillWanted` is asked just before the rename: false leaves everything as it is.
  */
-async function replaceFile(target: string, content: string | Buffer): Promise<boolean> {
+async function replaceFile(target: string, content: string | Buffer, stillWanted?: () => Promise<boolean>): Promise<boolean> {
   const temporary = `${target}.${process.pid}.tmp`;
   try {
-    await writeFile(temporary, content, { flag: 'wx' });
+    const original = await fileState(target);
+    const file = await open(temporary, 'wx');
+    try {
+      await file.writeFile(content);
+      if (original) {
+        // Some network shares refuse to change a mode: the content still has to be written.
+        await file.chmod(Number(original.mode & 0o7777n)).catch(() => undefined);
+        await file.sync();
+      }
+    } finally {
+      await file.close();
+    }
+    if (stillWanted && !(await stillWanted())) {
+      await rm(temporary, { force: true });
+      return false;
+    }
     await rename(temporary, target);
     return true;
   } catch {
@@ -486,7 +548,8 @@ async function replaceFile(target: string, content: string | Buffer): Promise<bo
 
 /**
  * Writes the `.nfo` of a library entry next to its comic, replacing the one that is there: the
- * user just accepted new information for it. Returns whether the file was written; any failure
+ * user just accepted new information for it. The new file keeps the mode of the one it replaces, not its
+ * ACLs or hard links. Returns whether the file was written; any failure
  * (read-only folder, file gone) is reported as `false`, the information being saved in the library
  * anyway.
  */
@@ -517,7 +580,10 @@ export function writeNfoIfMissing(entry: NfoEntry): Promise<boolean> {
  * Adds the archive's facts to the `.nfo` already beside a comic, or brings them up to date, keeping the
  * rest of the file byte for byte (`spliceNfoFacts()`). Does nothing while the facts are incomplete or
  * don't match the file on disk, when there is no `.nfo`, or when it is a link, not a regular file or not
- * safe to extend. Returns whether the file changed; it never fails.
+ * safe to extend. Also does nothing when the `.nfo` changed, moved or went, or the comic went, while the
+ * new text was being written (the page measure runs beside the library's moves). The rewritten file keeps
+ * the mode of the old one; its owner, ACLs, extended attributes and hard links are not preserved.
+ * Returns whether the file changed; it never fails.
  */
 export function completeNfo(entry: NfoEntry): Promise<boolean> {
   const facts = recordedFacts(entry);
@@ -525,11 +591,17 @@ export function completeNfo(entry: NfoEntry): Promise<boolean> {
   return inTurn(async () => {
     const target = nfoPathFor(entry.path);
     try {
-      const info = await lstat(target);
-      if (!info.isFile() || info.size > MAX_NFO_BYTES) return false;
+      const read = await fileState(target);
+      if (!read || read.size > MAX_NFO_BYTES) return false;
       const extended = spliceNfoFacts(await readFile(target), facts);
       if (!extended || !(await writable(entry.path, facts))) return false;
-      return await replaceFile(target, extended);
+      // Checked again at the last moment: a move or a removal meanwhile must not bring the file back, and a
+      // change made to it meanwhile must not be lost.
+      return await replaceFile(
+        target,
+        extended,
+        async () => sameFile(read, await fileState(target)) && (await fileState(entry.path)) !== null,
+      );
     } catch {
       return false;
     }

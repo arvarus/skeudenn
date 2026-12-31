@@ -19,6 +19,7 @@ In an existing file the element is spliced in at byte level, before the root's c
 
 - Rescanning a folder costs a few `stat`s and one small read per comic.
 - A comic corrupted without changing size, or one added this way that was damaged all along, only shows the problem when it is opened. This is accepted.
+- The recorded page count is trusted until the book is opened: only its plausibility is checked, not that the archive holds that many pages. A wrong or hostile value shows wrong figures and can mislead what derives from them. With `pages="1"`, an unread book counts as finished (`isFinished()`: page 0 is its last page): it is left out of the unread suggestions, counted as read in the statistics, series and authors, and can unlock a reading achievement, which is never taken back. Opening it restores the real count.
 - A file replaced by another of exactly the same size keeps the recorded values until it is opened or measured again.
 - `avg_page_width`/`avg_page_height` must now be forgotten whenever the pages change (`LibraryRepository.touch()`, `clearImageStats()`).
 - Comics that share a `.nfo`, and files that can't be extended safely, keep the slow path.

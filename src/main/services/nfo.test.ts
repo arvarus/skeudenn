@@ -1,4 +1,4 @@
-import { lstat, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, lstat, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -122,7 +122,7 @@ describe('parseNfoFacts', () => {
     expect(parseNfoFacts(text)).toBeNull();
   });
 
-  it.each(['<a ', '<a "', '<!--', '<![CDATA[', '<?', '</a ', '<', '<skeudenn x '])(
+  it.each(['<a ', '<a "', '<!--', '<![CDATA[', '<?', '</a ', '<a>', '</a>', '<!---->', '<', '<skeudenn x '])(
     'takes linear time on a file of %j',
     (piece) => {
       const text = piece.repeat(Math.floor(MAX_NFO_BYTES / piece.length));
@@ -153,6 +153,11 @@ describe('spliceNfoFacts', () => {
     expect(splice(`<book>${old}<t>A</t>${old}</book>`)).toBe(`<book>${ELEMENT}<t>A</t></book>`);
   });
 
+  it('accepts a prologue before the root', () => {
+    const before = '\xef\xbb\xbf<?xml version="1.0"?>\n<!-- by me -->\n<book><a>x</a></book>';
+    expect(splice(before)).toBe(before.replace('</book>', `${ELEMENT}</book>`));
+  });
+
   it('changes nothing when the facts are already there', () => {
     expect(splice(`<book>${ELEMENT}</book>`)).toBeNull();
   });
@@ -161,6 +166,11 @@ describe('spliceNfoFacts', () => {
     ['plain text', 'Scanned by someone'],
     ['loose elements', '<title>A</title>\n<series>B</series>'],
     ['a single value', '<title>A</title>'],
+    ['markup in plain text', 'Release <b><i>x</i></b> text <b><u>y</u></b> end'],
+    ['two elements of the same name', '<title>x</title><title><i>y</i></title>'],
+    ['elements before the root', '<a/><book><t>x</t></book>'],
+    ['elements after the root', '<book><t>x</t></book><b></b>'],
+    ['mismatched tags', '<book><a></b></book>'],
     ['no closing tag', '<book><title>'],
     ['an unclosed comment', '<book><a>x</a></book><!--'],
     ['UTF-16', '\xff\xfe<\x00a\x00>\x00'],
@@ -205,6 +215,21 @@ describe('completeNfo', () => {
     await rm(nfoPathFor(file));
     await writeFile(file, '12345');
     expect(await completeNfo(entry(file))).toBe(false);
+  });
+
+  it('keeps the mode of the file it replaces', async () => {
+    const file = await comic('<book><a>x</a></book>');
+    await chmod(nfoPathFor(file), 0o400);
+    const { mode } = await lstat(nfoPathFor(file));
+    // Windows refuses to rename over a read-only file: nothing changes there.
+    if (process.platform === 'win32') {
+      expect(await completeNfo(entry(file))).toBe(false);
+      await chmod(nfoPathFor(file), 0o600);
+      expect(await readdir(path.dirname(file))).toEqual(['Tome 1.cbz', 'Tome 1.nfo']);
+    } else {
+      expect(await completeNfo(entry(file))).toBe(true);
+      expect((await lstat(nfoPathFor(file))).mode).toBe(mode);
+    }
   });
 
   it('writes no facts to a .nfo two comics share', async () => {
