@@ -61,6 +61,8 @@ import type { PickAvatarResult, UserResult, UsersState } from './shared/users';
 
 /** The app itself (versions, OS languages, project links), as `window.skeudenn.app`. */
 export interface AppApi {
+  /** The first call of the page, made once its start-up spinner is painted: the main process then opens the database and registers the handlers of the other channels, and resolves when they are ready. Nothing that reads the database may be called before. */
+  start(): Promise<void>;
   /** Versions of the app, Electron, Chromium, Node.js and V8, and the OS and CPU architecture. */
   getInfo(): Promise<AppInfo>;
   /** The OS's preferred languages (BCP 47 tags, most preferred first), to resolve the `system` language setting as the main process does. */
@@ -356,6 +358,7 @@ function subscribe<T = void>(channel: string, listener: (payload: T) => void): (
 // descriptions live on the interfaces above, where TypeDoc and the IPC reference read them.
 const api: SkeudennApi = {
   app: {
+    start: () => ipcRenderer.invoke('app:start'),
     getInfo: () => ipcRenderer.invoke('app:get-info'),
     getSystemLanguages: () => ipcRenderer.invoke('app:get-system-languages'),
     openLink: (link) => ipcRenderer.invoke('app:open-link', link),

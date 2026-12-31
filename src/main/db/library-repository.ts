@@ -116,7 +116,7 @@ export class LibraryRepository {
   constructor(
     private readonly db: DatabaseSync,
     private readonly userId: () => string = () => DEFAULT_USER_ID,
-    private readonly paths: PathCodec = IDENTITY_PATHS,
+    private readonly codec: PathCodec = IDENTITY_PATHS,
   ) {
     this.people = new PeopleRepository(db);
   }
@@ -150,13 +150,13 @@ export class LibraryRepository {
       list.push(creditFromRow(row));
       credits.set(row.library_id, list);
     }
-    return rows.map((row) => fromRow(row, credits.get(row.id) ?? [], this.paths.decode(row.path)));
+    return rows.map((row) => fromRow(row, credits.get(row.id) ?? [], this.codec.decode(row.path)));
   }
 
   /** One entry by id, or null if it isn't (or no longer) in the library. */
   get(id: string): LibraryEntry | null {
     const row = this.db.prepare(`${ENTRY_SELECT} WHERE l.id = ?`).get(this.userId(), id) as LibraryRow | undefined;
-    return row ? fromRow(row, this.creditsOf(id), this.paths.decode(row.path)) : null;
+    return row ? fromRow(row, this.creditsOf(id), this.codec.decode(row.path)) : null;
   }
 
   private creditsOf(id: string): Credit[] {
@@ -174,7 +174,7 @@ export class LibraryRepository {
   touch(filePath: string, title: string, pageCount: number, fileCount: number, fileSize: number): LibraryEntry {
     return withTransaction(this.db, () => {
       const now = new Date().toISOString();
-      const existing = this.db.prepare('SELECT id, title, title_locked FROM library WHERE path = ?').get(this.paths.encode(filePath)) as
+      const existing = this.db.prepare('SELECT id, title, title_locked FROM library WHERE path = ?').get(this.codec.encode(filePath)) as
         | { id: string; title: string; title_locked: number }
         | undefined;
       let id: string;
@@ -193,7 +193,7 @@ export class LibraryRepository {
             `INSERT INTO library (id, path, title, page_count, added_at, last_opened_at, file_count, file_size)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
           )
-          .run(id, this.paths.encode(filePath), title, pageCount, now, now, fileCount, fileSize);
+          .run(id, this.codec.encode(filePath), title, pageCount, now, now, fileCount, fileSize);
       }
       // The opening is the active user's: it bumps their last opening and clamps their page if the page count shrank.
       this.ensureUserBook(id);
@@ -209,7 +209,7 @@ export class LibraryRepository {
 
   /** Whether a file is already in the library, so a folder scan can skip it without opening it. */
   hasPath(filePath: string): boolean {
-    return this.db.prepare('SELECT 1 FROM library WHERE path = ?').get(this.paths.encode(filePath)) !== undefined;
+    return this.db.prepare('SELECT 1 FROM library WHERE path = ?').get(this.codec.encode(filePath)) !== undefined;
   }
 
   /** The entries whose stored path isn't the one `encode()` gives for their file. */
@@ -220,15 +220,21 @@ export class LibraryRepository {
       added_at: string;
     }[];
     return rows
-      .map((row) => ({ ...row, canonical: this.paths.encode(this.paths.decode(row.path)) }))
+      .map((row) => ({ ...row, canonical: this.codec.encode(this.codec.decode(row.path)) }))
       .filter((row) => row.canonical !== row.path);
   }
 
-  /** Whether {@link adoptRoots} would merge entries, which is worth a copy of the database first. */
-  hasEntriesToMerge(): boolean {
+  /** Every file of the library, without reading the rest of the entries. */
+  paths(): string[] {
+    const rows = this.db.prepare('SELECT path FROM library').all() as unknown as { path: string }[];
+    return rows.map((row) => this.codec.decode(row.path));
+  }
+
+  /** Whether putting `rows` in order would merge entries. */
+  private wouldMerge(rows: readonly { canonical: string }[]): boolean {
     const taken = this.db.prepare('SELECT 1 FROM library WHERE path = ?');
     const targets = new Set<string>();
-    return this.misplacedRows().some((row) => {
+    return rows.some((row) => {
       if (targets.has(row.canonical) || taken.get(row.canonical) !== undefined) return true;
       targets.add(row.canonical);
       return false;
@@ -241,8 +247,15 @@ export class LibraryRepository {
    * relative; a book stored under another folder at the same place, or under a parent of a newer folder,
    * moves to the right one. Nothing moves on disk. Two entries that turn out to be the same file are merged
    * into the older one (see `mergeEntries()`). Returns how many entries changed.
+   *
+   * `beforeMerge` runs, outside any transaction, when entries are about to be merged (which can't be undone:
+   * the app copies the database there); if it throws, nothing changes. With no entry to move, the library is
+   * read once and nothing is written.
    */
-  adoptRoots(): number {
+  adoptRoots(beforeMerge?: () => void): number {
+    const misplaced = this.misplacedRows();
+    if (misplaced.length === 0) return 0;
+    if (beforeMerge && this.wouldMerge(misplaced)) beforeMerge();
     return withTransaction(this.db, () => {
       const find = this.db.prepare('SELECT id, added_at FROM library WHERE path = ?');
       const update = this.db.prepare('UPDATE library SET path = ? WHERE id = ?');
@@ -326,7 +339,7 @@ export class LibraryRepository {
 
   /** Id of the entry whose file is `filePath`, or null when that file isn't in the library. */
   idOfPath(filePath: string): string | null {
-    const row = this.db.prepare('SELECT id FROM library WHERE path = ?').get(this.paths.encode(filePath)) as { id: string } | undefined;
+    const row = this.db.prepare('SELECT id FROM library WHERE path = ?').get(this.codec.encode(filePath)) as { id: string } | undefined;
     return row?.id ?? null;
   }
 
@@ -337,7 +350,7 @@ export class LibraryRepository {
    */
   updatePath(id: string, filePath: string): boolean {
     if (this.hasPath(filePath)) return false;
-    return Number(this.db.prepare('UPDATE library SET path = ? WHERE id = ?').run(this.paths.encode(filePath), id).changes) > 0;
+    return Number(this.db.prepare('UPDATE library SET path = ? WHERE id = ?').run(this.codec.encode(filePath), id).changes) > 0;
   }
 
   /**
@@ -363,7 +376,7 @@ export class LibraryRepository {
            (id, path, title, page_count, added_at, last_opened_at, file_count, file_size)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(randomUUID(), this.paths.encode(filePath), title, pageCount, now, now, fileCount, fileSize);
+      .run(randomUUID(), this.codec.encode(filePath), title, pageCount, now, now, fileCount, fileSize);
     return 'created';
   }
 
@@ -401,7 +414,7 @@ export class LibraryRepository {
         )
         .run(
           id,
-          this.paths.encode(filePath),
+          this.codec.encode(filePath),
           source.title,
           stats.pageCount,
           now,
@@ -442,7 +455,7 @@ export class LibraryRepository {
   }
 
   private writeEntry(entry: LibraryEntry): 'created' | 'updated' {
-    const existing = this.db.prepare('SELECT id FROM library WHERE path = ?').get(this.paths.encode(entry.path)) as
+    const existing = this.db.prepare('SELECT id FROM library WHERE path = ?').get(this.codec.encode(entry.path)) as
       | { id: string }
       | undefined;
 
@@ -486,7 +499,7 @@ export class LibraryRepository {
       )
       .run(
         id,
-        this.paths.encode(entry.path),
+        this.codec.encode(entry.path),
         entry.title,
         entry.pageCount,
         entry.addedAt,
@@ -531,7 +544,7 @@ export class LibraryRepository {
     const row = this.db
       .prepare(`SELECT path FROM (${ENTRY_SELECT}) ORDER BY last_opened_at DESC LIMIT 1`)
       .get(this.userId()) as { path: string } | undefined;
-    return row ? this.paths.decode(row.path) : null;
+    return row ? this.codec.decode(row.path) : null;
   }
 
   /**
@@ -581,7 +594,7 @@ export class LibraryRepository {
     const rows = this.db
       .prepare('SELECT id, path FROM library WHERE avg_page_width IS NULL ORDER BY added_at DESC')
       .all() as unknown as { id: string; path: string }[];
-    return rows.map((row) => ({ id: row.id, path: this.paths.decode(row.path) }));
+    return rows.map((row) => ({ id: row.id, path: this.codec.decode(row.path) }));
   }
 
   /** Replaces the entry's tags. Tagging a book `Lu` also records its first completion date, like reaching its last page. */

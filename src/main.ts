@@ -1,5 +1,6 @@
-import { app, BrowserWindow, session, shell } from 'electron';
+import { app, BrowserWindow, dialog, session, shell } from 'electron';
 import path from 'node:path';
+import type { DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
 import { Worker } from 'node:worker_threads';
 import started from 'electron-squirrel-startup';
@@ -22,7 +23,7 @@ import { UserRepository } from './main/db/user-repository';
 import { broadcastDataChange } from './main/ipc/data-changes';
 import { setAppUrl } from './main/ipc/trusted-sender';
 import { registerAchievementsIpc } from './main/ipc/achievements';
-import { announceLaunchFile, registerAppIpc } from './main/ipc/app';
+import { announceLaunchFile, registerAppIpc, registerStartupIpc } from './main/ipc/app';
 import { registerComicIpc } from './main/ipc/comic';
 import { LaunchFiles } from './main/ipc/launch-files';
 import { PickedFiles } from './main/ipc/picked-files';
@@ -42,7 +43,11 @@ import { registerStatsIpc } from './main/ipc/stats';
 import { registerSettingsIpc } from './main/ipc/settings';
 import { registerUserIpc } from './main/ipc/users';
 import { applyMainLanguage, onMainLanguageApplied } from './main/language';
+import { errorText } from './shared/errors';
+import { t } from './shared/i18n';
 import { comicPathFromArgv } from './main/launch-files';
+import { createPageLoadGuard, type PageLoadGuard } from './main/page-load';
+import { createStepRunner, StartupCancelled, type StepRunner } from './main/startup-steps';
 import { isPermissionAllowed } from './main/permissions';
 import { windowTitle } from './main/window-title';
 import { isOnlineOnly } from './main/services/cloud-files';
@@ -86,6 +91,9 @@ const windowIcon = app.isPackaged
   ? path.join(process.resourcesPath, 'icon.png')
   : path.join(app.getAppPath(), 'assets', 'icon.png');
 
+// What watches the load of each window's page (see page-load.ts).
+const pageGuards = new WeakMap<Electron.WebContents, PageLoadGuard>();
+
 const createWindow = () => {
   const mainWindow = new BrowserWindow({
     width: 1280,
@@ -116,13 +124,28 @@ const createWindow = () => {
   // The page's <title> (index.html) would replace the title above once it loads: keep the version in it.
   mainWindow.on('page-title-updated', (event) => event.preventDefault());
 
-  if (MAIN_WINDOW_VITE_DEV_SERVER_URL) {
-    mainWindow.loadURL(MAIN_WINDOW_VITE_DEV_SERVER_URL);
-  } else {
-    mainWindow.loadFile(
-      path.join(__dirname, `../renderer/${MAIN_WINDOW_VITE_NAME}/index.html`),
-    );
-  }
+  // A load can fail, or be lost without a word (ADR 0037): it is tried again a few times, then the app says so.
+  // `loadFile()`/`loadURL()` from here don't go through `will-navigate`: the lock-down above is unchanged.
+  const guard = createPageLoadGuard({
+    load: () => {
+      const loading = MAIN_WINDOW_VITE_DEV_SERVER_URL
+        ? mainWindow.loadURL(MAIN_WINDOW_VITE_DEV_SERVER_URL)
+        : mainWindow.loadFile(path.join(__dirname, `../renderer/${MAIN_WINDOW_VITE_NAME}/index.html`));
+      // Failures come back as `did-fail-load` too.
+      loading.catch(() => undefined);
+    },
+    onGiveUp: () => {
+      dialog.showErrorBox(t('errors:startup.title'), t('errors:startup.pageFailed'));
+      app.quit();
+    },
+    log: console.log,
+  });
+  pageGuards.set(mainWindow.webContents, guard);
+  mainWindow.webContents.on('did-fail-load', (_event, errorCode, _description, _url, isMainFrame) =>
+    guard.failed(errorCode, isMainFrame),
+  );
+  mainWindow.on('closed', () => guard.dispose());
+  guard.start();
 
   if (isDevMode) {
     mainWindow.webContents.openDevTools({ mode: 'detach' });
@@ -141,7 +164,63 @@ app.whenReady().then(() => {
     MAIN_WINDOW_VITE_DEV_SERVER_URL ??
       pathToFileURL(path.join(__dirname, `../renderer/${MAIN_WINDOW_VITE_NAME}/index.html`)).href,
   );
-  const db = openDatabase();
+  // The menu and the messages in the system's language until the database says which one the user chose.
+  onMainLanguageApplied(() => applyAppMenu(isDevMode));
+  applyMainLanguage('system');
+
+  // The comics the OS asks to open are opened by token, like those picked in the reader's dialog.
+  const pickedFiles = new PickedFiles();
+  const launchFiles = new LaunchFiles(pickedFiles, announceLaunchFile);
+  registerAppIpc(launchFiles);
+  app.on('second-instance', (_event, argv, workingDirectory) => {
+    const launched = comicPathFromArgv(argv, workingDirectory);
+    if (launched) launchFiles.offer(launched);
+    const [window] = BrowserWindow.getAllWindows();
+    if (!window) return;
+    if (window.isMinimized()) window.restore();
+    window.focus();
+  });
+  // The file this launch was started with (before the window, whose renderer takes it when it starts).
+  const launched = comicPathFromArgv(process.argv, process.cwd());
+  if (launched) launchFiles.offer(launched);
+  offerLaunchFile = (filePath) => launchFiles.offer(filePath);
+  for (const filePath of earlyLaunchFiles.splice(0)) launchFiles.offer(filePath);
+
+  let quitting = false;
+  app.on('will-quit', () => {
+    quitting = true;
+  });
+  // The start-up work is synchronous and, with a large database on a slow disk, long: it waits for the page
+  // to be on screen (its static spinner), so it can't get the load lost (ADR 0037).
+  const step = createStepRunner({
+    now: () => performance.now(),
+    log: console.log,
+    pause: () => new Promise((resolve) => setTimeout(resolve, 0)),
+    isCancelled: () => quitting,
+  });
+  let startup: Promise<void> | undefined;
+  registerStartupIpc((sender) => {
+    pageGuards.get(sender)?.loaded();
+    startup ??= runStartup(step, pickedFiles).catch((error: unknown) => {
+      if (error instanceof StartupCancelled) return;
+      // Only the kind of error is logged: a message may name the user's files.
+      console.log(`[startup] failed: ${error instanceof Error ? error.name : typeof error}`);
+      dialog.showErrorBox(t('errors:startup.title'), t('errors:startup.failed', { message: errorText(error) }));
+      app.quit();
+    });
+    return startup;
+  });
+
+  createWindow();
+});
+
+/**
+ * Opens the database and registers the handlers of every channel that needs it, then starts the background
+ * tasks. Run once, when the first page asks (`app:start`): the order matters, since nothing may write to the
+ * library (an IPC call, a resynchronization) before the stored paths are put in order.
+ */
+async function runStartup(step: StepRunner, pickedFiles: PickedFiles): Promise<void> {
+  const db: DatabaseSync = await step('open database', openDatabase);
   // Several people share the library; what is personal (ratings, tags, progress, lists, history,
   // achievements, settings) is read and written for the user the app is currently switched to.
   const userRepo = new UserRepository(db);
@@ -152,15 +231,17 @@ app.whenReady().then(() => {
   const folderRepo = new LibraryFolderRepository(db, pathRoots, activeUser);
   // Folders already on this machine (a database from before the roots, or the same layout elsewhere), then
   // the books under them made relative.
-  folderRepo.syncRoots();
+  await step('link library folders', () => folderRepo.syncRoots());
   // Merging two entries of one file can't be undone: a copy first, and no merge without one (the next start tries again).
-  try {
-    if (libraryRepo.hasEntriesToMerge()) createBackup(db, databaseLocation().directory);
-    libraryRepo.adoptRoots();
-  } catch (error) {
-    console.error('Could not put the library paths in order:', error);
-  }
+  await step('put the library paths in order', () => {
+    try {
+      libraryRepo.adoptRoots(() => createBackup(db, databaseLocation().directory));
+    } catch (error) {
+      console.error('Could not put the library paths in order:', error);
+    }
+  });
   const settingsRepo = new SettingsRepository(db, activeUser);
+  const settings = await step('read settings', () => settingsRepo.getAll());
   const readingListRepo = new ReadingListRepository(db, activeUser);
   const achievementRepo = new AchievementRepository(db, activeUser);
   const statsRepo = new StatsRepository(db, activeUser);
@@ -168,12 +249,9 @@ app.whenReady().then(() => {
   // The thumbnails are a cache, so they stay in userData even when the database lives elsewhere.
   const decoder = new DecoderClient(spawnDecoderProcess, path.join(app.getPath('userData'), 'thumbnails'));
   onMainLanguageApplied((language) => decoder.setLanguage(language));
-  decoder.setSidecarCovers(settingsRepo.getAll().librarySidecarCovers);
+  decoder.setSidecarCovers(settings.librarySidecarCovers);
   // Before anything can show a dialog or return an error message.
-  onMainLanguageApplied(() => applyAppMenu(isDevMode));
-  applyMainLanguage(settingsRepo.getAll().language);
-  // Leftovers of another database (its location changed) or of a crash between two writes.
-  void decoder.pruneThumbnails(libraryRepo.list().map((entry) => entry.path)).catch(() => undefined);
+  applyMainLanguage(settings.language);
 
   // Measures the pages of the books (average width and height) in the background, one book at a time.
   const imageScanner = createImageStatsScanner(libraryRepo, {
@@ -231,9 +309,6 @@ app.whenReady().then(() => {
     imageScanner,
     lock: organizer.lock,
   });
-  // The comics the OS asks to open are opened by token, like those picked in the reader's dialog.
-  const pickedFiles = new PickedFiles();
-  const launchFiles = new LaunchFiles(pickedFiles, announceLaunchFile);
   registerComicIpc(libraryRepo, settingsRepo, decoder, broadcastDataChange, imageScanner, pickedFiles);
   // The copies of the database are made in a worker thread (backup-worker.cjs, next to this bundle), not here.
   const makeBackup = createBackupMaker(
@@ -243,61 +318,55 @@ app.whenReady().then(() => {
   registerDatabaseIpc(makeBackup, settingsRepo, broadcastDataChange);
   registerMetadataIpc(settingsRepo, libraryRepo, decoder, broadcastDataChange);
   registerAchievementsIpc(achievementRepo, broadcastDataChange);
-  registerAppIpc(launchFiles);
 
   app.on('will-quit', () => {
     decoder.dispose();
     db.close();
   });
 
-  app.on('second-instance', (_event, argv, workingDirectory) => {
-    const launched = comicPathFromArgv(argv, workingDirectory);
-    if (launched) launchFiles.offer(launched);
-    const [window] = BrowserWindow.getAllWindows();
-    if (!window) return;
-    if (window.isMinimized()) window.restore();
-    window.focus();
+  // The page's calls are answered from here on; the rest waits for its own turn, so they go first.
+  void runBackgroundTasks().catch((error: unknown) => {
+    if (!(error instanceof StartupCancelled)) console.error('Could not start the background tasks:', error);
   });
 
-  // The file this launch was started with (before the window, whose renderer takes it when it starts).
-  const launched = comicPathFromArgv(process.argv, process.cwd());
-  if (launched) launchFiles.offer(launched);
-  offerLaunchFile = (filePath) => launchFiles.offer(filePath);
-  for (const filePath of earlyLaunchFiles.splice(0)) launchFiles.offer(filePath);
+  async function runBackgroundTasks(): Promise<void> {
+    // Leftovers of another database (its location changed) or of a crash between two writes. Only the paths
+    // are read; the decoder process starts here, after the long steps.
+    const paths = await step('list the library files', () => libraryRepo.paths());
+    void decoder.pruneThumbnails(paths).catch(() => undefined);
 
-  createWindow();
+    // Scheduled copies of the database: checked at start-up, then every hour for sessions that stay open.
+    const backupIfDue = () => {
+      const { backupIntervalDays, lastBackupAt } = settingsRepo.getAll();
+      if (isBackupDue(lastBackupAt, backupIntervalDays)) void runBackup(makeBackup, settingsRepo, broadcastDataChange);
+    };
+    backupIfDue();
+    const backupTimer = setInterval(backupIfDue, 60 * 60 * 1000);
+    backupTimer.unref();
+    app.on('will-quit', () => clearInterval(backupTimer));
 
-  // Scheduled copies of the database: checked at start-up, then every hour for sessions that stay open.
-  const backupIfDue = () => {
-    const { backupIntervalDays, lastBackupAt } = settingsRepo.getAll();
-    if (isBackupDue(lastBackupAt, backupIntervalDays)) void runBackup(makeBackup, settingsRepo, broadcastDataChange);
-  };
-  backupIfDue();
-  const backupTimer = setInterval(backupIfDue, 60 * 60 * 1000);
-  backupTimer.unref();
-  app.on('will-quit', () => clearInterval(backupTimer));
+    // The automatic emptying of `.deletedBySkeudenn` (the active user's setting), at start-up then every hour.
+    const emptyTrashIfDue = () => {
+      const { trashAutoEmpty, trashRetentionDays } = settingsRepo.getAll();
+      if (trashAutoEmpty) void cbrConverter.emptyDeletedOlderThan(trashRetentionDays).catch(() => undefined);
+    };
+    emptyTrashIfDue();
+    const trashTimer = setInterval(emptyTrashIfDue, 60 * 60 * 1000);
+    trashTimer.unref();
+    app.on('will-quit', () => clearInterval(trashTimer));
 
-  // The automatic emptying of `.deletedBySkeudenn` (the active user's setting), at start-up then every hour.
-  const emptyTrashIfDue = () => {
-    const { trashAutoEmpty, trashRetentionDays } = settingsRepo.getAll();
-    if (trashAutoEmpty) void cbrConverter.emptyDeletedOlderThan(trashRetentionDays).catch(() => undefined);
-  };
-  emptyTrashIfDue();
-  const trashTimer = setInterval(emptyTrashIfDue, 60 * 60 * 1000);
-  trashTimer.unref();
-  app.on('will-quit', () => clearInterval(trashTimer));
-
-  // In the background: the library is usable meanwhile, and its views update as the walk goes. Every window
-  // shows it (sidebar, Paramètres › Organisation) and may stop it; one still loading asks `library:resync-status`.
-  // No window awaits its result: what the organization did (or offers to move) waits for the sidebar to take it.
-  if (settingsRepo.getAll().resyncOnStartup) {
-    void resynchronizer.run(broadcastScanProgress).then((result) => {
-      if (result.status === 'ok') startupOrganization.offer(result.organization);
-    });
+    // In the background: the library is usable meanwhile, and its views update as the walk goes. Every window
+    // shows it (sidebar, Paramètres › Organisation) and may stop it; one still loading asks `library:resync-status`.
+    // No window awaits its result: what the organization did (or offers to move) waits for the sidebar to take it.
+    if (settingsRepo.getAll().resyncOnStartup) {
+      void resynchronizer.run(broadcastScanProgress).then((result) => {
+        if (result.status === 'ok') startupOrganization.offer(result.organization);
+      });
+    }
+    // Books left unmeasured by an earlier session (or a database from before the measure existed).
+    void imageScanner.kick();
   }
-  // Books left unmeasured by an earlier session (or a database from before the measure existed).
-  void imageScanner.kick();
-});
+}
 
 // Quit when all windows are closed, except on macOS where apps stay active
 // until the user quits explicitly with Cmd + Q.

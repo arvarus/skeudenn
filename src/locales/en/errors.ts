@@ -100,6 +100,11 @@ export default {
     avatarUnreadable: 'Could not read this image: {{message}}',
     lastUser: 'The last remaining user can’t be deleted.',
   },
+  startup: {
+    title: 'Skeudenn could not start',
+    failed: 'The library could not be opened: {{message}}',
+    pageFailed: 'The window could not be loaded. Start the application again.',
+  },
   metadata: {
     emptyQuery: 'Enter a title or a series to search for.',
     noSource: 'No metadata source is configured: enable one in Settings › Metadata.',

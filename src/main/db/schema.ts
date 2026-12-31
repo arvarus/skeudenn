@@ -285,12 +285,18 @@ function osNickname(): string {
 /** How long a statement waits for another connection's lock before failing with "database is locked", in milliseconds. */
 export const BUSY_TIMEOUT_MS = 5000;
 
+/** Size of SQLite's page cache, in KiB (a negative `cache_size`): 64 MiB, used only as far as the database is large. */
+export const PAGE_CACHE_KIB = 64 * 1024;
+
 /**
- * Makes `db` wait for a lock held by another connection (a second instance of the app, a sync tool
+ * Makes `db` keep the pages it read (the default, 2 MB, is smaller than a large library, which each full read
+ * would then fetch again from a network share; SQLite drops the cache when another connection changed the file) and
+ * wait for a lock held by another connection (a second instance of the app, a sync tool
  * reading the file) instead of failing at once, which is what SQLite does by default.
  */
 export function configureConnection(db: DatabaseSync): void {
   db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`);
+  db.exec(`PRAGMA cache_size = -${PAGE_CACHE_KIB}`);
 }
 
 /**

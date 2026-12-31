@@ -300,6 +300,17 @@ describe('LibraryRepository: paths relative to a library folder', () => {
     expect(there.list()[0].path).toBe(path.join(path.resolve('/mnt/share'), 'a.cbz'));
   });
 
+  it('lists the files of the library as they are on this machine', () => {
+    const db = new DatabaseSync(':memory:');
+    migrate(db);
+    const roots = new PathRoots();
+    roots.set('r1', lib);
+    const repo = new LibraryRepository(db, () => 'default', roots);
+    const file = path.join(lib, 'a.cbz');
+    repo.register(file, 'A', 10, 10, 100);
+    expect(repo.paths()).toEqual([file]);
+  });
+
   it('makes the paths of existing books relative once their folder is known', () => {
     const db = new DatabaseSync(':memory:');
     migrate(db);
@@ -343,18 +354,31 @@ describe('LibraryRepository: paths relative to a library folder', () => {
 
     it('merges the two entries into the older one and says a merge is due', () => {
       const { db, repo } = twins();
-      expect(repo.hasEntriesToMerge()).toBe(true);
-      expect(repo.adoptRoots()).toBe(1);
+      const beforeMerge = vi.fn();
+      expect(repo.adoptRoots(beforeMerge)).toBe(1);
+      expect(beforeMerge).toHaveBeenCalledOnce();
       expect(db.prepare('SELECT id, path FROM library').all()).toEqual([{ id: 'old', path: 'root:own/a.cbz' }]);
-      expect(repo.hasEntriesToMerge()).toBe(false);
-      expect(repo.adoptRoots()).toBe(0);
+      expect(repo.adoptRoots(beforeMerge)).toBe(0);
+      expect(beforeMerge).toHaveBeenCalledOnce();
+    });
+
+    it('changes nothing when what runs before a merge fails', () => {
+      const { db, repo } = twins();
+      expect(() =>
+        repo.adoptRoots(() => {
+          throw new Error('disk full');
+        }),
+      ).toThrow('disk full');
+      expect(db.prepare('SELECT COUNT(*) AS count FROM library').get()).toEqual({ count: 2 });
+      expect(db.prepare("SELECT path FROM library WHERE id = 'new'").get()).toEqual({ path: 'root:stale/a.cbz' });
     });
 
     it('moves an entry alone under the folder of the open database', () => {
       const { db, repo } = twins();
       db.prepare("UPDATE library SET path = 'root:stale/b.cbz' WHERE id = 'new'").run();
-      expect(repo.hasEntriesToMerge()).toBe(false);
-      expect(repo.adoptRoots()).toBe(1);
+      const beforeMerge = vi.fn();
+      expect(repo.adoptRoots(beforeMerge)).toBe(1);
+      expect(beforeMerge).not.toHaveBeenCalled();
       expect(repo.get('new')?.path).toBe(path.join(lib, 'b.cbz'));
       expect(db.prepare("SELECT path FROM library WHERE id = 'new'").get()).toEqual({ path: 'root:own/b.cbz' });
     });

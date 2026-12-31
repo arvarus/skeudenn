@@ -101,6 +101,11 @@ const errors: Translation<typeof en> = {
     avatarUnreadable: 'Impossible de lire cette image : {{message}}',
     lastUser: 'Le dernier utilisateur ne peut pas être supprimé.',
   },
+  startup: {
+    title: 'Skeudenn n’a pas pu démarrer',
+    failed: 'Impossible d’ouvrir la bibliothèque : {{message}}',
+    pageFailed: 'La fenêtre n’a pas pu être chargée. Relance l’application.',
+  },
   metadata: {
     emptyQuery: 'Saisis un titre ou une série à rechercher.',
     noSource: "Aucune source de métadonnées n'est configurée : active-en une dans Paramètres › Métadonnées.",
