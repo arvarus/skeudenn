@@ -101,6 +101,10 @@ const errors: Translation<typeof en> = {
     avatarUnreadable: 'Impossible de lire cette image : {{message}}',
     lastUser: 'Le dernier utilisateur ne peut pas être supprimé.',
   },
+  debug: {
+    saveFailed: "Impossible d'enregistrer le mode debug : {{message}}",
+    openFailed: "Impossible d'ouvrir le dossier des logs : {{message}}",
+  },
   startup: {
     title: 'Skeudenn n’a pas pu démarrer',
     failed: 'Impossible d’ouvrir la bibliothèque : {{message}}',

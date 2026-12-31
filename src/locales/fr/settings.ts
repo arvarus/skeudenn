@@ -343,6 +343,12 @@ const settings: Translation<typeof en> = {
     upToDate: 'Tu utilises la dernière version.',
     updateAvailable: 'La version {{version}} est disponible.',
     download: 'Télécharger',
+    debugTitle: 'Dépannage',
+    debugMode: 'Mode debug : écrire des fichiers de logs',
+    debugHint: "Enregistre ce que fait l'application et ce qui échoue (démarrage, traitements longs, erreurs), y compris les noms et les chemins de tes fichiers de BD, ton dossier personnel étant remplacé par ~. Les fichiers restent sur cet ordinateur : rien n'est envoyé. Joins-les à un signalement de problème. Vaut pour tous les utilisateurs, sans redémarrage.",
+    debugForced: "L'application a été lancée avec --debug : les logs sont écrits jusqu'à sa fermeture, que la case soit cochée ou non.",
+    openLogs: 'Ouvrir le dossier des logs',
+    noLogs: "Aucun log n'a encore été écrit.",
   },
 };
 

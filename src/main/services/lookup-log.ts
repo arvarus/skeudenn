@@ -1,10 +1,12 @@
 /**
  * The log of the metadata lookups, to find out why a search finds nothing. Lines go to the main
  * process's standard output (the terminal of `npm start`/`npm run dev`, or the console the packaged
- * app was launched from), prefixed with the source. Never holds an API key: callers log URLs of public
+ * app was launched from) and to the debug log, prefixed with the source. Never holds an API key: callers log URLs of public
  * pages and search terms only.
  * @module
  */
+
+import { logDebug } from '../logging/debug-log';
 
 /** Where the lines go; the tests replace it. */
 let sink: (line: string) => void = (line) => console.info(line);
@@ -20,5 +22,7 @@ export function setLookupLogSink(next: ((line: string) => void) | null): () => v
 
 /** Writes one line, `[lookup:<source>] <message>`. */
 export function lookupLog(source: string, message: string): void {
-  sink(`[lookup:${source}] ${message}`);
+  const line = `[lookup:${source}] ${message}`;
+  sink(line);
+  logDebug('info', 'main', line);
 }

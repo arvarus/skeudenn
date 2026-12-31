@@ -3,6 +3,7 @@ import { dirname } from 'node:path';
 
 import { SUPPORTED_COMIC_EXTENSIONS, type ArchiveInfo, type OpenComicResult } from '../../shared/comic';
 import { t } from '../../shared/i18n';
+import { logFileFailure } from '../logging/debug-log';
 import type { LibraryRepository } from '../db/library-repository';
 import type { SettingsRepository } from '../db/settings-repository';
 import type { DecoderClient } from '../decoder/decoder-client';
@@ -100,6 +101,7 @@ export function registerComicIpc(
         comic: { ...comic, title: entry.title, libraryId: entry.id, resumePage: entry.currentPage },
       };
     } catch (error) {
+      logFileFailure('open', filePath, error);
       // The archive is open in the decoder process but nobody will ever read it: release it.
       if (comic) {
         owners.remove(comic.id);

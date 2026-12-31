@@ -15,6 +15,7 @@ import { t } from '../../shared/i18n';
 import type { LibraryEntry } from '../../shared/library';
 import type { LibraryLevel, LibraryOrganization } from '../../shared/settings';
 import type { LibraryRepository } from '../db/library-repository';
+import { logFileFailure } from '../logging/debug-log';
 import { coverSidecarPath } from './cover-sidecar';
 import { nfoPathFor } from './nfo';
 import { isInside } from '../path-containment';
@@ -429,7 +430,10 @@ async function moveToFirstFree(repo: LibraryRepository, from: string, candidates
       await moveFile(from, candidate);
       return candidate;
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') return null;
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') {
+        logFileFailure('organization', from, error);
+        return null;
+      }
     }
   }
   return null;
@@ -463,6 +467,7 @@ export async function organizeEntries(
     if (!entry || isInPlace(target, entry)) continue;
     // Only comics are moved: an entry from an edited export could name any file.
     if (!isSupportedComicFile(entry.path)) {
+      logFileFailure('organization', entry.path, 'not a comic');
       summary.failed += 1;
       continue;
     }
@@ -480,6 +485,7 @@ export async function organizeEntries(
       continue;
     }
     if (!repo.updatePath(id, to)) {
+      logFileFailure('organization', entry.path, 'the library refused the new path');
       // The database refused the new path: the file goes back where the entry says it is.
       await moveFile(to, entry.path).catch(() => undefined);
       summary.failed += 1;

@@ -20,7 +20,7 @@ export function spawnDecoderProcess(): DecoderChannel {
     post: (message) => port1.postMessage(message),
     onResponse: (listener) => port1.on('message', ({ data }) => listener(data as DecoderResponse)),
     onExit: (listener) => {
-      child.once('exit', listener);
+      child.once('exit', (code) => listener(code));
     },
     kill: () => {
       child.kill();

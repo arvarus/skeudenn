@@ -16,6 +16,7 @@ import {
 } from '../../shared/library';
 import { errorText } from '../../shared/errors';
 import type { LibraryFolderRepository } from '../db/library-folder-repository';
+import { logFileFailure } from '../logging/debug-log';
 import type { LibraryRepository } from '../db/library-repository';
 import type { SettingsRepository } from '../db/settings-repository';
 import { isOnlineOnly } from '../services/cloud-files';
@@ -224,6 +225,7 @@ export function registerLibraryIpc({
         // Same path as a scanned file: the `.nfo`, else the decoder counts the pages and caches the cover.
         ({ id } = await registerComicFile(repo, filePath, (file) => decoder.inspect(file)));
       } catch (error) {
+        logFileFailure('add file', filePath, error);
         return { status: 'error', message: openErrorMessage(error) };
       }
       // New row: the library slice reloads (a targeted upsert would need the entry's id).

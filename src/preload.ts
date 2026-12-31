@@ -11,6 +11,7 @@ import type { AppInfo, AppLink, UpdateCheckResult } from './shared/app';
 import type { AuthorSearchProviderId } from './shared/author-search';
 import type { ComicPage, OpenComicResult } from './shared/comic';
 import type { DataChange } from './shared/data-changes';
+import type { DebugModeState, OpenLogsResult, RendererErrorKind, SetDebugModeResult } from './shared/debug';
 import type {
   ClearCacheResult,
   ClearLibraryResult,
@@ -77,6 +78,18 @@ export interface AppApi {
   takeLaunchFile(): Promise<string | null>;
   /** Subscribes to the main process's `app:launch-file` push, sent when such a comic is waiting (call `takeLaunchFile` then); returns the unsubscribe function. */
   onLaunchFile(listener: () => void): () => void;
+}
+
+/** The debug mode (log files for bug reports), as `window.skeudenn.debug`. */
+export interface DebugApi {
+  /** The saved choice, and whether `--debug` turned the logs on for this session. */
+  getState(): Promise<DebugModeState>;
+  /** Saves the choice for the whole installation and applies it at once; an error result when it can't be saved. */
+  setEnabled(enabled: boolean): Promise<SetDebugModeResult>;
+  /** Shows the logs folder in the file manager; `empty` when no log was written yet. */
+  openLogsFolder(): Promise<OpenLogsResult>;
+  /** Records an error of the page in the logs (ignored when the debug mode is off; limited to 20 a minute, each description to `MAX_RENDERER_ERROR_LENGTH` characters). */
+  reportError(kind: RendererErrorKind, description: string): Promise<void>;
 }
 
 /** Opening and reading comics, as `window.skeudenn.comic`. */
@@ -340,6 +353,8 @@ export interface SkeudennApi {
   achievements: AchievementsApi;
   /** The users of the app. */
   users: UsersApi;
+  /** The debug mode: log files for bug reports. */
+  debug: DebugApi;
 }
 
 /**
@@ -357,6 +372,12 @@ function subscribe<T = void>(channel: string, listener: (payload: T) => void): (
 // Mirror of the CHANNELS constants in main/ipc/*.ts (preload cannot import main code). The method
 // descriptions live on the interfaces above, where TypeDoc and the IPC reference read them.
 const api: SkeudennApi = {
+  debug: {
+    getState: () => ipcRenderer.invoke('debug:get-state'),
+    setEnabled: (enabled) => ipcRenderer.invoke('debug:set-enabled', enabled),
+    openLogsFolder: () => ipcRenderer.invoke('debug:open-logs-folder'),
+    reportError: (kind, description) => ipcRenderer.invoke('debug:report-error', kind, description),
+  },
   app: {
     start: () => ipcRenderer.invoke('app:start'),
     getInfo: () => ipcRenderer.invoke('app:get-info'),

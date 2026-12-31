@@ -8,6 +8,7 @@ import { stat } from 'node:fs/promises';
 
 import { currentLanguage, t } from '../../shared/i18n';
 import type { PdfAnalysis, PdfConversion } from '../services/pdf-converter';
+import { logDebug } from '../logging/debug-log';
 import { removeWithRetry } from '../services/retry-remove';
 import { convertingTemporaryPath, type PdfJobOutbound, type PdfJobRequest } from './protocol';
 
@@ -83,7 +84,8 @@ export function createPdfRunner(
         let child: PdfProcess;
         try {
           child = spawn();
-        } catch {
+        } catch (error) {
+          logDebug('error', 'pdf', `${request.method} ${request.args[0]}: process not started: ${String(error)}`);
           reject(new Error(t('errors:pdfConversion.processFailed')));
           return;
         }
@@ -116,7 +118,9 @@ export function createPdfRunner(
         const stop = () => end(() => resolve({ status: 'cancelled' }), true);
         const timer = setInterval(() => {
           const memory = child.memoryBytes();
-          if (memory !== null && memory > memoryLimit) end(() => reject(new Error(t('errors:pdfConversion.memoryLimit'))), true);
+          if (memory === null || memory <= memoryLimit || settled) return;
+          logDebug('error', 'pdf', `${request.method} ${request.args[0]}: killed, ${memory} bytes held (limit ${memoryLimit})`);
+          end(() => reject(new Error(t('errors:pdfConversion.memoryLimit'))), true);
         }, pollMs);
 
         child.onMessage((message) => {
@@ -126,12 +130,14 @@ export function createPdfRunner(
           } else if (message.ok) {
             end(() => resolve({ status: 'done', result: message.result }), false);
           } else {
+            logDebug('warn', 'pdf', `${request.method} ${request.args[0]} failed: ${message.message}`);
             end(() => reject(new Error(message.message)), false);
           }
         });
         child.onExit(() => {
           gone();
           // Gone before answering: it crashed (an out-of-memory kill, a native fault).
+          if (!settled) logDebug('error', 'pdf', `${request.method} ${request.args[0]}: process gone before answering`);
           end(() => reject(new Error(t('errors:pdfConversion.processFailed'))), true);
         });
         signal?.addEventListener('abort', stop, { once: true });

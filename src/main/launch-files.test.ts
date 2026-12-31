@@ -21,6 +21,8 @@ describe('comicPathFromArgv', () => {
 
   it('returns null when the command line names no comic', () => {
     expect(comicPathFromArgv(['skeudenn', '--flag', '.'], cwd)).toBeNull();
+    expect(comicPathFromArgv(['skeudenn', '--debug'], cwd)).toBeNull();
+    expect(comicPathFromArgv(['skeudenn', '--debug', 'a.cbz'], cwd)).toBe(path.join(cwd, 'a.cbz'));
     expect(comicPathFromArgv([], cwd)).toBeNull();
   });
 });

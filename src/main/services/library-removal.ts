@@ -12,6 +12,7 @@ import { isSupportedComicFile } from '../../shared/comic';
 import { t } from '../../shared/i18n';
 import type { RemoveEntriesResult, RemoveEntryResult, ScanProgress } from '../../shared/library';
 import { errorText } from '../../shared/errors';
+import { logFileFailure } from '../logging/debug-log';
 import type { LibraryRepository } from '../db/library-repository';
 import type { SettingsRepository } from '../db/settings-repository';
 import type { LibraryNotifier, LibraryRunLock } from './library-organization';
@@ -88,6 +89,7 @@ export async function removeEntry(context: EntryRemovalContext, id: string, dele
       await (files.park ?? parkComic)(filePath, organizedRoot);
       return { status: 'parked', path: filePath };
     } catch (error) {
+      logFileFailure('removal (parking)', filePath, error);
       return { status: 'fileFailed', path: filePath, message: t('errors:library.parkFailed', { message: errorText(error) }) };
     }
   }
@@ -97,6 +99,7 @@ export async function removeEntry(context: EntryRemovalContext, id: string, dele
   } catch (error) {
     // Gone meanwhile: what the user wanted.
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT' && (await exists(filePath))) {
+      logFileFailure('removal (trash)', filePath, error);
       return { status: 'fileFailed', path: filePath, message: t('errors:library.trashFailed', { message: errorText(error) }) };
     }
   }

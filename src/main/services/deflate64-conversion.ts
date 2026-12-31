@@ -11,6 +11,7 @@ import { stat } from 'node:fs/promises';
 import { comicFormat } from '../../shared/comic';
 import type { ConvertDeflate64Result, Deflate64CountResult, ScanProgress } from '../../shared/library';
 import type { LibraryRepository } from '../db/library-repository';
+import { logFileFailure } from '../logging/debug-log';
 import type { Deflate64Converted } from './cbz-deflate64';
 import { isOnlineOnly } from './cloud-files';
 import type { LibraryNotifier, LibraryRunLock } from './library-organization';
@@ -106,7 +107,8 @@ export function createDeflate64Converter(
             repo.updateFileStats(book.id, fileCount, await stat(book.path).then((s) => s.size, () => 0));
             await decoder.removeThumbnail(book.path).catch(() => undefined);
             result.converted++;
-          } catch {
+          } catch (error) {
+            logFileFailure('Deflate64 rewrite', book.path, error);
             // The rewrite leaves the original as it was.
             result.failed++;
           }

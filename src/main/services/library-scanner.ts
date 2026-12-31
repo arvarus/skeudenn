@@ -14,6 +14,7 @@ import {
   type ScanProgress,
 } from '../../shared/library';
 import { errorText } from '../../shared/errors';
+import { logFileFailure } from '../logging/debug-log';
 import type { ArchiveSummary } from '../decoder/protocol';
 import type { LibraryRepository } from '../db/library-repository';
 import { readNfoFor } from './nfo';
@@ -145,6 +146,7 @@ export async function scanIntoLibrary(
       summary.added += 1;
       if (id) summary.addedEntries.push({ id, path: filePath });
     } catch (error) {
+      logFileFailure('scan', filePath, error);
       summary.failed += 1;
       if (summary.failures.length < MAX_REPORTED_FAILURES) {
         summary.failures.push({ path: filePath, reason: errorText(error) });

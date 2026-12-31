@@ -1,4 +1,5 @@
 import { app, BrowserWindow, dialog, session, shell } from 'electron';
+import os from 'node:os';
 import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
@@ -28,6 +29,9 @@ import { registerComicIpc } from './main/ipc/comic';
 import { LaunchFiles } from './main/ipc/launch-files';
 import { PickedFiles } from './main/ipc/picked-files';
 import { createBackupMaker, createBackupRunner } from './main/db/backup-runner';
+import { describeError, logDebug, logRunResult } from './main/logging/debug-log';
+import { createDebugMode, hasDebugFlag, type DebugMode } from './main/logging/debug-mode';
+import { registerDebugIpc } from './main/ipc/debug';
 import { registerDatabaseIpc, runBackup } from './main/ipc/database';
 import { registerDataIpc } from './main/ipc/data';
 import {
@@ -44,7 +48,7 @@ import { registerSettingsIpc } from './main/ipc/settings';
 import { registerUserIpc } from './main/ipc/users';
 import { applyMainLanguage, onMainLanguageApplied } from './main/language';
 import { errorText } from './shared/errors';
-import { t } from './shared/i18n';
+import { currentLanguage, t } from './shared/i18n';
 import { comicPathFromArgv } from './main/launch-files';
 import { createPageLoadGuard, type PageLoadGuard } from './main/page-load';
 import { createStepRunner, StartupCancelled, type StepRunner } from './main/startup-steps';
@@ -71,6 +75,39 @@ if (started) {
 const isFirstInstance = app.requestSingleInstanceLock();
 if (!isFirstInstance) {
   app.quit();
+}
+
+// What main.ts prints to the console, kept in the debug log too.
+const logLine = (message: string) => {
+  console.log(message);
+  logDebug('info', 'main', message);
+};
+
+// Read before anything else, so that the whole start-up is recorded. A refused second launch writes nothing.
+let debugMode: DebugMode | undefined;
+if (isFirstInstance && !started) {
+  debugMode = createDebugMode({
+    userData: app.getPath('userData'),
+    forced: hasDebugFlag(process.argv),
+    homes: [os.homedir(), app.getPath('home'), process.env.HOME, process.env.USERPROFILE],
+    platform: process.platform,
+    header: () => [
+      `Skeudenn ${app.getVersion()} (Electron ${process.versions.electron}, Chromium ${process.versions.chrome}, Node.js ${process.versions.node})`,
+      `${os.type()} ${os.release()} ${process.platform} ${process.arch}`,
+      // Before the app is ready the languages aren't known: they are logged once they are.
+      ...(app.isReady() ? [`language: ${currentLanguage()}; system: ${app.getPreferredSystemLanguages().join(', ')}`] : []),
+    ],
+  });
+  // Observers only: neither changes what Electron does nor what the console shows.
+  process.on('uncaughtExceptionMonitor', (error) => logDebug('error', 'main', `uncaught exception: ${describeError(error)}`));
+  process.on('warning', (warning) => logDebug('warn', 'main', describeError(warning)));
+  app.on('render-process-gone', (_event, _contents, { reason, exitCode }) =>
+    logDebug('error', 'renderer', `process gone: ${reason} (exit code ${exitCode})`),
+  );
+  app.on('child-process-gone', (_event, { type, name, serviceName, reason, exitCode }) =>
+    logDebug(reason === 'clean-exit' || reason === 'killed' ? 'info' : 'error', 'main', `child process gone: ${name ?? serviceName ?? type}, ${reason} (exit code ${exitCode})`),
+  );
+  app.on('will-quit', () => logDebug('info', 'main', 'quitting'));
 }
 
 // macOS hands the file of a double click over `open-file`, possibly before the app is ready (a cold
@@ -139,13 +176,17 @@ const createWindow = () => {
       dialog.showErrorBox(t('errors:startup.title'), t('errors:startup.pageFailed'));
       app.quit();
     },
-    log: console.log,
+    log: logLine,
   });
   pageGuards.set(mainWindow.webContents, guard);
   mainWindow.webContents.on('did-fail-load', (_event, errorCode, _description, _url, isMainFrame) =>
     guard.failed(errorCode, isMainFrame),
   );
   mainWindow.on('closed', () => guard.dispose());
+  mainWindow.on('unresponsive', () => logDebug('warn', 'renderer', 'window unresponsive'));
+  mainWindow.webContents.on('preload-error', (_event, _preload, error) =>
+    logDebug('error', 'renderer', `preload failed: ${describeError(error)}`),
+  );
   guard.start();
 
   if (isDevMode) {
@@ -168,12 +209,16 @@ app.whenReady().then(() => {
   // The menu and the messages in the system's language until the database says which one the user chose.
   onMainLanguageApplied(() => applyAppMenu(isDevMode));
   applyMainLanguage('system');
+  logDebug('info', 'main', `language: ${currentLanguage()}; system: ${app.getPreferredSystemLanguages().join(', ')}`);
+  if (debugMode) registerDebugIpc(debugMode);
 
   // The comics the OS asks to open are opened by token, like those picked in the reader's dialog.
   const pickedFiles = new PickedFiles();
   const launchFiles = new LaunchFiles(pickedFiles, announceLaunchFile);
   registerAppIpc(launchFiles);
   app.on('second-instance', (_event, argv, workingDirectory) => {
+    // A second launch is refused: its `--debug` turns the logs on in the running one.
+    if (hasDebugFlag(argv)) debugMode?.force();
     const launched = comicPathFromArgv(argv, workingDirectory);
     if (launched) launchFiles.offer(launched);
     const [window] = BrowserWindow.getAllWindows();
@@ -195,7 +240,7 @@ app.whenReady().then(() => {
   // to be on screen (its static spinner), so it can't get the load lost (ADR 0037).
   const step = createStepRunner({
     now: () => performance.now(),
-    log: console.log,
+    log: logLine,
     pause: () => new Promise((resolve) => setTimeout(resolve, 0)),
     isCancelled: () => quitting,
   });
@@ -206,6 +251,7 @@ app.whenReady().then(() => {
       if (error instanceof StartupCancelled) return;
       // Only the kind of error is logged: a message may name the user's files.
       console.log(`[startup] failed: ${error instanceof Error ? error.name : typeof error}`);
+      logDebug('error', 'main', `[startup] failed: ${describeError(error)}`);
       dialog.showErrorBox(t('errors:startup.title'), t('errors:startup.failed', { message: errorText(error) }));
       app.quit();
     });
@@ -239,6 +285,7 @@ async function runStartup(step: StepRunner, pickedFiles: PickedFiles): Promise<v
       libraryRepo.adoptRoots(() => createBackup(db, databaseLocation().directory));
     } catch (error) {
       console.error('Could not put the library paths in order:', error);
+      logDebug('error', 'main', `could not put the library paths in order: ${describeError(error)}`);
     }
   });
   const settingsRepo = new SettingsRepository(db, activeUser);
@@ -331,7 +378,9 @@ async function runStartup(step: StepRunner, pickedFiles: PickedFiles): Promise<v
 
   // The page's calls are answered from here on; the rest waits for its own turn, so they go first.
   void runBackgroundTasks().catch((error: unknown) => {
-    if (!(error instanceof StartupCancelled)) console.error('Could not start the background tasks:', error);
+    if (error instanceof StartupCancelled) return;
+    console.error('Could not start the background tasks:', error);
+    logDebug('error', 'main', `could not start the background tasks: ${describeError(error)}`);
   });
 
   async function runBackgroundTasks(): Promise<void> {
@@ -343,7 +392,9 @@ async function runStartup(step: StepRunner, pickedFiles: PickedFiles): Promise<v
     // Scheduled copies of the database: checked at start-up, then every hour for sessions that stay open.
     const backupIfDue = () => {
       const { backupIntervalDays, lastBackupAt } = settingsRepo.getAll();
-      if (isBackupDue(lastBackupAt, backupIntervalDays)) void runBackup(makeBackup, settingsRepo, broadcastDataChange);
+      if (isBackupDue(lastBackupAt, backupIntervalDays)) {
+        void runBackup(makeBackup, settingsRepo, broadcastDataChange).then((result) => logRunResult('scheduled backup', result));
+      }
     };
     backupIfDue();
     const backupTimer = setInterval(backupIfDue, 60 * 60 * 1000);
@@ -353,7 +404,11 @@ async function runStartup(step: StepRunner, pickedFiles: PickedFiles): Promise<v
     // The automatic emptying of `.deletedBySkeudenn` (the active user's setting), at start-up then every hour.
     const emptyTrashIfDue = () => {
       const { trashAutoEmpty, trashRetentionDays } = settingsRepo.getAll();
-      if (trashAutoEmpty) void cbrConverter.emptyDeletedOlderThan(trashRetentionDays).catch(() => undefined);
+      if (!trashAutoEmpty) return;
+      void cbrConverter.emptyDeletedOlderThan(trashRetentionDays).then(
+        (result) => result && logRunResult('automatic emptying of .deletedBySkeudenn', result),
+        (error: unknown) => logDebug('warn', 'main', `automatic emptying failed: ${describeError(error)}`),
+      );
     };
     emptyTrashIfDue();
     const trashTimer = setInterval(emptyTrashIfDue, 60 * 60 * 1000);
@@ -365,6 +420,7 @@ async function runStartup(step: StepRunner, pickedFiles: PickedFiles): Promise<v
     // No window awaits its result: what the organization did (or offers to move) waits for the sidebar to take it.
     if (settingsRepo.getAll().resyncOnStartup) {
       void resynchronizer.run(broadcastScanProgress).then((result) => {
+        logRunResult('start-up resynchronization', result);
         if (result.status === 'ok') startupOrganization.offer(result.organization);
       });
     }

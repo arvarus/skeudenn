@@ -20,6 +20,7 @@ import type { LibraryRepository } from '../db/library-repository';
 import type { SettingsRepository } from '../db/settings-repository';
 import { isInside } from '../path-containment';
 import type { ConvertedArchive } from './cbr-converter';
+import { logFileFailure } from '../logging/debug-log';
 import { coverSidecarPath } from './cover-sidecar';
 import { moveFile } from './library-organizer';
 import type { LibraryNotifier, LibraryRunLock } from './library-organization';
@@ -123,7 +124,8 @@ export function createCbrConverter(
         await rm(file, { recursive: true });
         result.deleted++;
         result.bytesFreed += size;
-      } catch {
+      } catch (error) {
+        logFileFailure('emptying .deletedBySkeudenn', file, error);
         result.failed++;
       }
     }
@@ -197,7 +199,8 @@ export function createCbrConverter(
             await moveFile(nfoPathFor(from), nfoPathFor(to)).catch(() => undefined);
             await decoder.removeThumbnail(from).catch(() => undefined);
             result.converted++;
-          } catch {
+          } catch (error) {
+            logFileFailure('CBR conversion', from, error);
             // Before the entry was pointed at the CBZ, nothing half-done is left: it still names the CBR, put back where it was.
             if (!committed) {
               if (parked) await moveFile(parked, from).catch(() => undefined);

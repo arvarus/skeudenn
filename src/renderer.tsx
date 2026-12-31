@@ -8,6 +8,7 @@ import { I18nextProvider } from 'react-i18next';
 import { applyInterfaceLanguage, keepInterfaceLanguageInSync, keepThemeInSync, loadSystemLanguages } from './hooks/use-settings';
 import { afterPaint } from './lib/after-paint';
 import { appData } from './lib/app-data';
+import { reportRendererError } from './lib/error-report';
 import './index.css';
 import { routeTree } from './routeTree.gen';
 import { i18n } from './shared/i18n';
@@ -38,7 +39,17 @@ for (const type of ['dragover', 'drop']) {
   document.addEventListener(type, (event) => event.preventDefault());
 }
 
-const root = createRoot(container);
+// Recorded in the debug log when the debug mode is on; the console still shows them.
+window.addEventListener('error', (event) => reportRendererError('error', event.error ?? event.message));
+window.addEventListener('unhandledrejection', (event) => reportRendererError('rejection', event.reason));
+
+const root = createRoot(container, {
+  // Errors an error boundary caught don't reach `window`; React's default only prints them.
+  onCaughtError: (error) => {
+    console.error(error);
+    reportRendererError('react', error);
+  },
+});
 const render = () =>
   root.render(
     <StrictMode>
