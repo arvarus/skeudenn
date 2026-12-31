@@ -9,6 +9,7 @@ import { createImageStatsScanner } from './image-stats-scanner';
 function setup(
   measure: (filePath: string) => Promise<{ width: number; height: number } | null>,
   isOnlineOnly?: (filePath: string) => Promise<boolean>,
+  onMeasured?: (entry: LibraryEntry) => Promise<unknown>,
 ) {
   const db = new DatabaseSync(':memory:');
   migrate(db);
@@ -18,6 +19,7 @@ function setup(
   const scanner = createImageStatsScanner(repo, {
     measure,
     isOnlineOnly,
+    onMeasured,
     onProgress: (p) => progress.push(p),
     onUpdated: (entries) => updates.push(entries),
     flushIntervalMs: 0,
@@ -37,6 +39,21 @@ describe('createImageStatsScanner', () => {
     expect(measure).toHaveBeenCalledTimes(1);
     expect(measure).toHaveBeenCalledWith('/local.cbz');
     expect(repo.unmeasured().map((e) => e.path)).toEqual(['/cloud.cbz']);
+  });
+
+  it('hands each measured book over, and goes on when that fails', async () => {
+    const onMeasured = vi.fn(async () => {
+      throw new Error('read-only');
+    });
+    const { repo, scanner } = setup(async () => ({ width: 10, height: 20 }), undefined, onMeasured);
+    repo.register('/a.cbz', 'a', 10, 10, 1);
+    repo.register('/b.cbz', 'b', 10, 10, 1);
+
+    await scanner.kick();
+
+    expect(onMeasured).toHaveBeenCalledTimes(2);
+    expect(onMeasured).toHaveBeenCalledWith(expect.objectContaining({ avgPageWidth: 10, avgPageHeight: 20 }));
+    expect(repo.unmeasured()).toEqual([]);
   });
 
   it('measures the books that have no average yet, and stores it', async () => {

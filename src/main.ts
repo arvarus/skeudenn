@@ -52,6 +52,7 @@ import { isPermissionAllowed } from './main/permissions';
 import { windowTitle } from './main/window-title';
 import { isOnlineOnly } from './main/services/cloud-files';
 import { createImageStatsScanner } from './main/services/image-stats-scanner';
+import { completeNfo } from './main/services/nfo';
 import { createCbrConverter } from './main/services/cbr-conversion';
 import { createDeflate64Converter } from './main/services/deflate64-conversion';
 import { createPdfConverter } from './main/services/pdf-conversion';
@@ -259,6 +260,10 @@ async function runStartup(step: StepRunner, pickedFiles: PickedFiles): Promise<v
     isOnlineOnly,
     onProgress: broadcastImageScanProgress,
     onUpdated: (entries) => broadcastDataChange({ scope: 'library', upserted: entries }),
+    // The page sizes complete the facts a `.nfo` records, so that the next scan needn't open the book.
+    onMeasured: async (entry) => {
+      if (settingsRepo.getAll().libraryWriteNfo) await completeNfo(entry);
+    },
   });
   // Moves the added books into the organized folder, when the setting asks for it.
   const organizer = createLibraryOrganizer(libraryRepo, settingsRepo, decoder, broadcastDataChange);

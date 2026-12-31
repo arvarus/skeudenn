@@ -67,6 +67,21 @@ describe('resyncLibrary', () => {
     await expect(readFile(path.join(alone, 'c.nfo'))).rejects.toThrow();
   });
 
+  it('gives an existing .nfo the facts of a measured comic, without counting it as created', async () => {
+    const root = await tree(['a.cbz']);
+    await writeFile(path.join(root, 'a.cbz'), '12345');
+    await writeFile(path.join(root, 'a.nfo'), '<book><title>Mien</title></book>');
+    const repo = repository();
+    repo.register(path.join(root, 'a.cbz'), 'a', 3, 4, 5, { width: 800, height: 1200 });
+
+    const summary = await resyncLibrary(repo, [root], noProgress, inspect);
+
+    expect(summary.nfoWritten).toBe(0);
+    expect(await readFile(path.join(root, 'a.nfo'), 'utf8')).toBe(
+      '<book><title>Mien</title><skeudenn pages="3" files="4" width="800" height="1200" size="5"/></book>',
+    );
+  });
+
   it('writes no .nfo when asked not to', async () => {
     const root = await tree(['a.cbz']);
     const repo = repository();

@@ -492,3 +492,14 @@ describe('LibraryRepository: paths relative to a library folder', () => {
     expect(repo.adoptRoots()).toBe(0);
   });
 });
+
+describe('LibraryRepository.touch and the measured page size', () => {
+  it('keeps it for the same file, and forgets it once the size or the page count changed', () => {
+    const db = new DatabaseSync(':memory:');
+    migrate(db);
+    const repo = new LibraryRepository(db);
+    repo.register('/a.cbz', 'a', 3, 4, 5, { width: 800, height: 1200 });
+    expect(repo.touch('/a.cbz', 'a', 3, 4, 5).avgPageWidth).toBe(800);
+    expect(repo.touch('/a.cbz', 'a', 3, 4, 6)).toMatchObject({ avgPageWidth: null, avgPageHeight: null, fileSize: 6 });
+  });
+});

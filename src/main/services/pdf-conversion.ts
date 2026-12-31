@@ -210,6 +210,8 @@ export function createPdfConverter(
         committed = true;
         // Past this point the CBZ is the book: what follows is best effort and never undoes it.
         try {
+          // The CBZ's pages are the PDF's images, not its rendered pages: their size is measured again.
+          repo.clearImageStats(id);
           repo.updateFileStats(id, result.fileCount, await stat(to).then((info) => info.size, () => 0));
         } catch {
           // The sizes shown are refreshed by the next resynchronization.

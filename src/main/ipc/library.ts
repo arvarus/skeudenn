@@ -1,5 +1,4 @@
 import type { IpcMainInvokeEvent } from 'electron';
-import { stat } from 'node:fs/promises';
 import path from 'node:path';
 
 import { SUPPORTED_COMIC_EXTENSIONS } from '../../shared/comic';
@@ -29,11 +28,11 @@ import type { FolderCleaner } from '../services/folder-cleanup';
 import { normalizeFolders } from '../services/folder-selection';
 import { addFolderToLibrary } from '../services/library-add-folder';
 import type { LibraryCleaner } from '../services/library-cleanup';
+import { registerComicFile } from '../services/library-scanner';
 import type { LibraryRemover } from '../services/library-removal';
 import { NOTHING_ORGANIZED, type LibraryOrganizer, type Resynchronizer } from '../services/library-organization';
 import type { StartupOrganization } from './startup-organization';
 import { openErrorMessage } from '../services/open-error';
-import { readNfoFor } from '../services/nfo';
 import { broadcast } from './broadcast';
 import { lastOpenedDirectory } from './comic';
 import type { NotifyDataChange } from './data-changes';
@@ -222,14 +221,8 @@ export function registerLibraryIpc({
       }
       let id: string | null;
       try {
-        // Same path as a scanned file: the decoder counts the pages and caches the cover.
-        const { pageCount, fileCount } = await decoder.inspect(filePath);
-        const { size } = await stat(filePath);
-        repo.register(filePath, title, pageCount, fileCount, size);
-        id = repo.idOfPath(filePath);
-        // A `.nfo` next to the comic documents the new row.
-        const nfo = await readNfoFor(filePath);
-        if (nfo && id) repo.updateMetadata(id, nfo);
+        // Same path as a scanned file: the `.nfo`, else the decoder counts the pages and caches the cover.
+        ({ id } = await registerComicFile(repo, filePath, (file) => decoder.inspect(file)));
       } catch (error) {
         return { status: 'error', message: openErrorMessage(error) };
       }
@@ -356,8 +349,8 @@ export function registerLibraryIpc({
 
   handle(LIBRARY_CHANNELS.convertPdf, args(idArg, booleanArg), async (event, id, keepPdf) => {
     const result = await pdfConverter.convert(id, keepPdf, scanProgressTo(event));
-    // With the PDF kept the CBZ is a new book, whose page size is still to be measured.
-    if (keepPdf && result.status === 'ok') void imageScanner.kick();
+    // The CBZ's pages are still to be measured, whether it is a new book (PDF kept) or replaces the PDF.
+    if (result.status === 'ok') void imageScanner.kick();
     return result;
   });
 
