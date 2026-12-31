@@ -40,6 +40,7 @@ An ADR records one structural decision: the context, what was decided, and what 
 | [0034](./0034-keep-pdf-when-converting-to-cbz.md) | Keeping the PDF when converting it to CBZ: the CBZ becomes a second book | Accepted |
 | [0035](./0035-isolate-pdf-scan-in-its-own-process.md) | Reading a PDF for the CBZ conversion in a process of its own, watched for memory | Accepted |
 | [0036](./0036-run-state-outside-the-dialogs.md) | The state of a run lives outside its dialog, so it can go to the background | Accepted |
+| [0037](./0037-open-the-database-after-the-first-paint.md) | The database is opened once the page is painted, and a lost page load is retried | Accepted |
 
 These first four ADRs were written after the fact, from the code and its comments, then checked by the maintainer.
 

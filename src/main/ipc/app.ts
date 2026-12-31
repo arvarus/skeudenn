@@ -1,4 +1,4 @@
-import { app, net, shell } from 'electron';
+import { app, net, shell, type WebContents } from 'electron';
 
 import { APP_LINKS, isAppLink, type AppInfo, type UpdateCheckResult } from '../../shared/app';
 import { MAX_AUTHOR_NAME_LENGTH, authorSearchUrl, isAuthorSearchProviderId } from '../../shared/author-search';
@@ -10,6 +10,7 @@ import { IpcArgumentError, args, expectNonEmptyString } from './validate';
 
 // Channel names are shared with preload.ts: keep them in sync.
 export const APP_CHANNELS = {
+  start: 'app:start',
   getInfo: 'app:get-info',
   getSystemLanguages: 'app:get-system-languages',
   openLink: 'app:open-link',
@@ -19,6 +20,14 @@ export const APP_CHANNELS = {
   /** Main → renderer: a comic the OS asked to open is waiting (see `takeLaunchFile`). */
   launchFile: 'app:launch-file',
 } as const;
+
+/**
+ * The page's first call, once its start-up spinner is painted: `start` opens the database and registers the other
+ * channels, and the call is answered when it is done (ADR 0037).
+ */
+export function registerStartupIpc(start: (sender: WebContents) => Promise<void>): void {
+  handle(APP_CHANNELS.start, args(), (event): Promise<void> => start(event.sender));
+}
 
 /**
  * Information shown in the "À propos" settings section. The versions are read here rather than in

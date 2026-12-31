@@ -6,6 +6,7 @@ import { RouterProvider, createRouter, createMemoryHistory } from '@tanstack/rea
 import { I18nextProvider } from 'react-i18next';
 
 import { applyInterfaceLanguage, keepInterfaceLanguageInSync, keepThemeInSync, loadSystemLanguages } from './hooks/use-settings';
+import { afterPaint } from './lib/after-paint';
 import { appData } from './lib/app-data';
 import './index.css';
 import { routeTree } from './routeTree.gen';
@@ -47,9 +48,15 @@ const render = () =>
     </StrictMode>,
   );
 
-// The language is applied before the first render, so the UI never shows up in another one first.
-appData.start();
-Promise.all([appData.ready, loadSystemLanguages()])
+// The main process opens the database (long, on a slow disk) only once the spinner of index.html is on screen;
+// no other channel is registered before. The language is applied before the first render, so the UI never shows
+// up in another one first.
+afterPaint()
+  .then(() => window.skeudenn.app.start())
+  .then(() => {
+    appData.start();
+    return Promise.all([appData.ready, loadSystemLanguages()]);
+  })
   .then(() => applyInterfaceLanguage(appData.getSettings().language))
   .catch(() => applyInterfaceLanguage('system'))
   .finally(() => {

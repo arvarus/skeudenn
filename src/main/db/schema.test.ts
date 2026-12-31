@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it } from 'vitest';
 
-import { BUSY_TIMEOUT_MS, configureConnection, migrate } from './schema';
+import { BUSY_TIMEOUT_MS, PAGE_CACHE_KIB, configureConnection, migrate } from './schema';
 
 function columnNames(db: DatabaseSync, table: string): string[] {
   return (db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((c) => c.name);
@@ -278,5 +278,13 @@ describe('configureConnection', () => {
     configureConnection(db);
 
     expect(db.prepare('PRAGMA busy_timeout').get()).toEqual({ timeout: BUSY_TIMEOUT_MS });
+  });
+
+  it('gives the connection a page cache large enough for a library', () => {
+    const db = new DatabaseSync(':memory:');
+
+    configureConnection(db);
+
+    expect(db.prepare('PRAGMA cache_size').get()).toEqual({ cache_size: -PAGE_CACHE_KIB });
   });
 });
