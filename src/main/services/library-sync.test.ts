@@ -298,3 +298,34 @@ describe('resyncLibrary cancellation', () => {
     expect(summary.cancelled).toBe(false);
   });
 });
+
+describe('resyncLibrary without removal', () => {
+  it('adds the new comics but removes nothing, and writes nothing beside a missing one', async () => {
+    const root = await tree(['new.cbz']);
+    const alone = await tree([]);
+    const repo = repository();
+    repo.register(path.join(root, 'gone.cbz'), 'gone', 10, 10, 0);
+    repo.register(path.join(alone, 'gone-too.cbz'), 'gone-too', 10, 10, 0);
+    const extracted: string[] = [];
+
+    const summary = await resyncLibrary(
+      repo,
+      [root],
+      noProgress,
+      inspect,
+      async (filePath) => {
+        extracted.push(path.basename(filePath));
+        return false;
+      },
+      true,
+      undefined,
+      true,
+      false,
+    );
+
+    expect(summary).toMatchObject({ added: 1, removed: 0, nfoWritten: 1 });
+    expect(repo.list()).toHaveLength(3);
+    expect(extracted).toEqual(['new.cbz']);
+    await expect(readFile(path.join(root, 'gone.nfo'))).rejects.toThrow();
+  });
+});

@@ -46,6 +46,7 @@ export default {
     organizationOff: 'The library organization is off, or has no folder.',
     organizationFolderUnreachable: 'The organized folder can’t be reached: {{folder}}',
     organizationExpired: 'These comics can no longer be moved from here: add them again or resynchronize.',
+    missingExpired: 'This list of missing files is out of date: restart the application to check again.',
     cleanupExpired: 'This analysis is no longer available: run it again.',
     cleanupRunning: 'A cleanup of the books is already running.',
     convertRunning: 'A conversion (of CBR files or of a PDF), or the emptying of the folder of the converted ones, is already running.',

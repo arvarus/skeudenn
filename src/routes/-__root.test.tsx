@@ -16,6 +16,7 @@ vi.mock('@tanstack/react-router', () => ({
 // The layout's own children are not under test: only the keys of what it renders.
 vi.mock('@/components/layout/image-scan-bar', () => ({ ImageScanBar: () => null }));
 vi.mock('@/components/layout/sidebar', () => ({ Sidebar: () => null }));
+vi.mock('@/components/missing-files-dialog', () => ({ MissingFilesDialog: () => null }));
 vi.mock('@/components/user-chooser', () => ({ UserChooser: () => null }));
 vi.mock('@/components/update-toast', () => ({ UpdateToast: () => null }));
 vi.mock('@/components/achievement-toasts', () => ({ AchievementToasts: () => null }));

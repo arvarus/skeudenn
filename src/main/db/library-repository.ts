@@ -232,6 +232,23 @@ export class LibraryRepository {
       .filter((row) => row.canonical !== row.path);
   }
 
+  /** The id, title and file of every entry, without reading the rest (the check for missing files). */
+  files(): { id: string; title: string; path: string }[] {
+    const rows = this.db.prepare('SELECT id, title, path FROM library').all() as unknown as {
+      id: string;
+      title: string;
+      path: string;
+    }[];
+    return rows.map((row) => ({ id: row.id, title: row.title, path: this.codec.decode(row.path) }));
+  }
+
+  /** {@link remove}s every entry of `ids` in one transaction. */
+  removeMany(ids: readonly string[]): void {
+    withTransaction(this.db, () => {
+      for (const id of ids) this.remove(id);
+    });
+  }
+
   /** Every file of the library, without reading the rest of the entries. */
   paths(): string[] {
     const rows = this.db.prepare('SELECT path FROM library').all() as unknown as { path: string }[];

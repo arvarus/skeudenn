@@ -72,13 +72,17 @@ export default {
     ignoreHiddenFolders: 'Ignore folders starting with a dot',
     ignoreHiddenFoldersHint:
       'On by default. Folders whose name starts with a dot (.cache, .git, .Trash…) are skipped, at any depth, when adding folders and when resynchronizing. Turn it off to also read the comics they hold. Comics already in the library are not removed when you turn it back on, and the .deletedBySkeudenn folder is always skipped.',
+    atStartup: 'At startup',
+    checkMissingFiles: 'Look for missing files at startup',
+    checkMissingFilesHint:
+      'On by default. Books whose file is missing are offered for removal from the library; nothing is removed without your confirmation.',
     unlinkedFolders: 'Folders to locate',
     unlinkedHint:
       'The library records its comics relative to their folder, so it can be opened from another computer or another path. These folders were added elsewhere: say where each one is on this computer to open its comics, or remove a folder you no longer need from the list (its comics stay in the library).',
     relinkFolder: 'Locate this folder…',
     removeUnlinkedFolder: 'Remove this folder from the list',
     resync: 'Resynchronization',
-    resyncHint: 'Adds the new comics found in your folders (Settings › Library) and removes from the library the comics whose file no longer exists, including those added one by one (with their progress, rating, tags and reading-list places). Comic files are never touched (a missing .nfo sidecar is written next to each comic), and a folder or directory that can’t be read (unplugged drive) is skipped.',
+    resyncHint: 'Adds the new comics found in your folders (Settings › Library) and removes from the library the comics whose file no longer exists, including those added one by one (with their progress, rating, tags and reading-list places). Comic files are never touched (a missing .nfo sidecar is written next to each comic), and a folder or directory that can’t be read (unplugged drive) is skipped. The resynchronization at startup only adds comics: it removes none (see Settings › Library for missing files).',
     resyncRunning: 'Resynchronizing…',
     resyncOnStartup: 'Resynchronize the library at startup',
     lastResync: 'Last resynchronization: {{date}}',

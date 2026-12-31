@@ -221,6 +221,11 @@ export interface AppSettings {
   /** Whether the library is resynchronized with its folders in the background at every start. */
   resyncOnStartup: boolean;
   /**
+   * Whether the books whose file is missing are looked for in the background at every start, and offered
+   * for removal (ADR 0039). On by default; personal, read for the user the app opens on.
+   */
+  checkMissingFilesOnStartup: boolean;
+  /**
    * Whether the app starts on a screen where the user picks who is reading. Personal: it is read for
    * the user the app reopens on (the last active one), and the screen's "don't ask again" box turns
    * it off for that user only.
@@ -370,6 +375,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   googleBooksApiKey: '',
   bedethequeSearchByDefault: false,
   resyncOnStartup: false,
+  checkMissingFilesOnStartup: true,
   checkUpdatesOnStartup: true,
   askUserOnStartup: false,
   statsEnabled: true,
@@ -502,6 +508,7 @@ export const SETTING_VALIDATORS: SettingValidators = {
   googleBooksApiKey: isShortString,
   bedethequeSearchByDefault: isBoolean,
   resyncOnStartup: isBoolean,
+  checkMissingFilesOnStartup: isBoolean,
   checkUpdatesOnStartup: isBoolean,
   askUserOnStartup: isBoolean,
   statsEnabled: isBoolean,

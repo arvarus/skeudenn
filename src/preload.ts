@@ -40,11 +40,13 @@ import type {
   CleanFoldersResult,
   ConvertCountResult,
   EmptyDeletedResult,
+  MissingFiles,
   OrganizationOutcome,
   OrphanFoldersCountResult,
   PdfConversionStatus,
   CleanupResult,
   RemoveEntryResult,
+  RemoveMissingResult,
   RemoveEntriesResult,
   UnlinkedFolder,
   ResyncResult,
@@ -162,6 +164,12 @@ export interface LibraryApi {
   takeStartupOrganization(): Promise<OrganizationOutcome | null>;
   /** Subscribes to the main process's `library:startup-organization` push, sent when that outcome is waiting (call `takeStartupOrganization` then); returns the unsubscribe function. */
   onStartupOrganization(listener: () => void): () => void;
+  /** The books whose file the check at start-up didn't find, handed out once, to a single window; null when nothing is waiting. */
+  takeMissingFiles(): Promise<MissingFiles | null>;
+  /** Subscribes to the main process's `library:missing-files` push, sent when missing books are waiting (call `takeMissingFiles` then); returns the unsubscribe function. */
+  onMissingFiles(listener: () => void): () => void;
+  /** Removes from the library the books `ids` of the check `token` whose file is still missing; only the database and the thumbnail cache change, no file is touched. */
+  removeMissingFiles(token: string, ids: string[]): Promise<RemoveMissingResult>;
   /** Subscribes to the progress of `addFolders`, `resync` (also the one started at launch, sent to every window), `organizeAll`, `analyzeCleanup`, `applyCleanup`, `convertCbr`, `countDeflate64`, `convertDeflate64`, `analyzePdf`, `convertPdf`, `emptyDeleted`, `cleanFolders` and `removeMany`; returns the unsubscribe function. */
   onScanProgress(listener: (progress: ScanProgress) => void): () => void;
   /** Where the background measure of the books' page sizes is now (it runs after an import, a resync or the first opening of a book); resolves with the state a window that loads late missed. */
@@ -409,6 +417,9 @@ const api: SkeudennApi = {
     resyncStatus: () => ipcRenderer.invoke('library:resync-status'),
     takeStartupOrganization: () => ipcRenderer.invoke('library:take-startup-organization'),
     onStartupOrganization: (listener) => subscribe('library:startup-organization', listener),
+    takeMissingFiles: () => ipcRenderer.invoke('library:take-missing-files'),
+    onMissingFiles: (listener) => subscribe('library:missing-files', listener),
+    removeMissingFiles: (token, ids) => ipcRenderer.invoke('library:remove-missing-files', token, ids),
     remove: (id, deleteFile = false) => ipcRenderer.invoke('library:remove', id, deleteFile),
     removeMany: (ids, deleteFiles) => ipcRenderer.invoke('library:remove-many', ids, deleteFiles),
     updateProgress: (id, currentPage) => ipcRenderer.invoke('library:update-progress', id, currentPage),

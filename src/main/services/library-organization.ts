@@ -66,6 +66,12 @@ export interface LibraryRunLock {
   end(): void;
   /** Asks the run holding the lock to stop before its next item; false when no run holds it or it was already asked. */
   cancel(): boolean;
+  /** Whether a run holds the lock. */
+  busy(): boolean;
+  /** How many runs have taken the lock so far: tells whether one started since it was last read. */
+  runs(): number;
+  /** Resolves when the lock is released (at once when free); another run may have taken it by then. */
+  whenIdle(): Promise<void>;
   /** The translated refusal for a run that couldn't start. */
   busyMessage(): string;
 }
@@ -74,16 +80,29 @@ export interface LibraryRunLock {
 export function createLibraryRunLock(): LibraryRunLock {
   let holder: LibraryRun | null = null;
   let controller: AbortController | null = null;
+  let taken = 0;
+  const waiting: (() => void)[] = [];
   return {
     tryStart(run) {
       if (holder) return null;
       holder = run;
+      taken += 1;
       controller = new AbortController();
       return controller.signal;
     },
     end() {
       holder = null;
       controller = null;
+      for (const resolve of waiting.splice(0)) resolve();
+    },
+    busy() {
+      return holder !== null;
+    },
+    runs() {
+      return taken;
+    },
+    whenIdle() {
+      return holder === null ? Promise.resolve() : new Promise((resolve) => waiting.push(resolve));
     },
     cancel() {
       if (!controller || controller.signal.aborted) return false;
@@ -273,9 +292,10 @@ export interface Resynchronizer {
   /**
    * Walks the library's folders again (new comics added, comics whose file is gone removed), stores
    * the date in `lastResyncAt` and tells the views. Only one runs at a time: a call during another
-   * one resolves to an error result.
+   * one resolves to an error result. With `removeMissing` false (the run started at launch, ADR 0039)
+   * nothing is removed: the missing files are offered to the user by `MissingFilesCheck`.
    */
-  run(onProgress?: (progress: ScanProgress) => void): Promise<ResyncResult>;
+  run(onProgress?: (progress: ScanProgress) => void, options?: { removeMissing?: boolean }): Promise<ResyncResult>;
   /**
    * Stops the run in progress between two files (through the shared lock, see `LibraryRunLock.cancel()`);
    * it then resolves with `cancelled`, keeping what it did. False when no resynchronization is running.
@@ -304,7 +324,7 @@ export function createResynchronizer(
   let running = false;
   let latest: ScanProgress | null = null;
   return {
-    async run(onProgress = () => undefined) {
+    async run(onProgress = () => undefined, { removeMissing = true } = {}) {
       const signal = organizer.lock.tryStart('resync');
       if (!signal) return { status: 'error', message: organizer.lock.busyMessage() };
       const startedBy = activeUser();
@@ -331,6 +351,7 @@ export function createResynchronizer(
           settingsOfRun.libraryWriteNfo,
           signal,
           settingsOfRun.ignoreHiddenFolders,
+          removeMissing,
         );
         // The user switched meanwhile: the organized folder and the date are now another user's settings.
         // A stopped run is not a resynchronization: no date, and nothing moved after the user asked to stop.
