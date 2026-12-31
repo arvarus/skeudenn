@@ -1,0 +1,31 @@
+# 0038. The `.nfo` records the archive's facts, so a scan needn't open it
+
+- **Status:** Accepted
+- **Date:** 2026-12-31
+
+## Context
+
+Adding a folder opens every unknown comic to count its pages, then measures them again in the background. On a large folder that was already scanned (on another computer, or after the database was cleared) this is slow, and on a network share or a cloud drive it reads or downloads every file. The `.nfo` beside a comic already travels with it, but it is user-supplied text, possibly written by another tool, in any encoding.
+
+## Decision
+
+The `.nfo` holds one self-closing element, `<skeudenn pages files width height size/>`. A new comic whose `.nfo` has a complete, plausible set of these values, and whose size on disk equals `size`, is registered from them without being opened.
+
+Staleness is judged by the file size only. Modification times change when a library is copied or synchronized, which is exactly when the shortcut is useful.
+
+In an existing file the element is spliced in at byte level, before the root's closing tag, without decoding or re-encoding anything. When that isn't clearly safe the file is left alone. Facts are only written when complete, when the file on disk still has the recorded size, and when the `.nfo` belongs to a single comic. Folder additions and the page measure never create a `.nfo`: the resynchronization and the saving of a lookup still do.
+
+## Consequences
+
+- Rescanning a folder costs a few `stat`s and one small read per comic.
+- A comic corrupted without changing size, or one added this way that was damaged all along, only shows the problem when it is opened. This is accepted.
+- A file replaced by another of exactly the same size keeps the recorded values until it is opened or measured again.
+- `avg_page_width`/`avg_page_height` must now be forgotten whenever the pages change (`LibraryRepository.touch()`, `clearImageStats()`).
+- Comics that share a `.nfo`, and files that can't be extended safely, keep the slow path.
+- A resynchronization reads each `.nfo` in its folders, to complete it.
+
+## Alternatives considered
+
+- Parsing and rewriting the XML: loses comments, formatting and encoding of files the user or another tool wrote.
+- A separate sidecar file: one more file per comic, and one more to move, trash and clean up.
+- Comparing the modification time too: defeats the shortcut after a copy or a synchronization.

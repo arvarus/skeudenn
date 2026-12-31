@@ -18,7 +18,7 @@ import type { LibraryRepository } from '../db/library-repository';
 import { ROOT_PREFIX } from '../db/path-roots';
 import { isInside } from '../path-containment';
 import { collectComicFiles, scanIntoLibrary } from './library-scanner';
-import { writeNfoIfMissing } from './nfo';
+import { completeNfo, writeNfoIfMissing } from './nfo';
 
 /** What `resyncLibrary` did. */
 export interface ResyncSummary {
@@ -30,7 +30,7 @@ export interface ResyncSummary {
   failed: number;
   /** The first `MAX_REPORTED_FAILURES` of those files, with the reason. */
   failures: ScanFailure[];
-  /** `.nfo` sidecars created for comics that had none. */
+  /** `.nfo` sidecars created for comics that had none (not the existing ones given the archive's facts). */
   nfoWritten: number;
   /** Cover thumbnails created for comics that had none. */
   coversExtracted: number;
@@ -73,7 +73,8 @@ async function isMissing(filePath: string): Promise<boolean> {
  * is still readable, so a vanished drive or folder keeps them. Comics inside the folders whose cover
  * is missing get it extracted (`extractCover`, asked of each of them: it makes the cover only when there
  * is none, skipping a cloud placeholder, since reading it would download it, and says whether it made one). Comics inside the folders that have no
- * `.nfo` sidecar get one written from their library information (unless `writeNfos` is off); no other file on disk is touched.
+ * `.nfo` sidecar get one written from their library information, and the existing ones get the archive's
+ * facts added or brought up to date (`completeNfo()`), unless `writeNfos` is off; no other file on disk is touched.
  *
  * Every progress carries its {@link ResyncStep} (one `scan` per folder, then `nfo`, `covers` and
  * `missing`), so the bar that fills once per step can say which one it is. An aborted `signal` stops
@@ -145,7 +146,7 @@ export async function resyncLibrary(
     }
   }
 
-  // Comics inside the walked folders get the `.nfo` they lack (an existing one is never touched).
+  // Comics inside the walked folders get the `.nfo` they lack; an existing one only gets the archive's facts.
   const inFolders = stopped() ? [] : repo.list().filter((entry) => folders.some((folder) => isInside(folder, entry.path)));
   if (writeNfos && !stopped()) {
     startStep('nfo', inFolders.length);
@@ -153,6 +154,7 @@ export async function resyncLibrary(
       if (stopped()) break;
       report({ phase: 'importing', processed: index, total: inFolders.length, currentFile: entry.path });
       if (await writeNfoIfMissing(entry)) summary.nfoWritten += 1;
+      else await completeNfo(entry);
     }
   }
 

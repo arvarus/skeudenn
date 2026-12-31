@@ -3,7 +3,18 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { buildNfo, MAX_NFO_BYTES, nfoPathFor, parseNfo, readNfoFor, writeNfo, writeNfoIfMissing } from './nfo';
+import {
+  buildNfo,
+  completeNfo,
+  MAX_NFO_BYTES,
+  nfoPathFor,
+  parseNfo,
+  parseNfoFacts,
+  readNfoFor,
+  spliceNfoFacts,
+  writeNfo,
+  writeNfoIfMissing,
+} from './nfo';
 
 const dirs: string[] = [];
 afterEach(async () => {
@@ -82,6 +93,151 @@ describe('parseNfo on hostile input', () => {
   });
 });
 
+const UNMEASURED = { pageCount: 0, fileCount: 0, fileSize: 0, avgPageWidth: null, avgPageHeight: null };
+const FACTS = { pageCount: 3, fileCount: 4, avgPageWidth: 800, avgPageHeight: 1200, fileSize: 5 };
+const ELEMENT = '<skeudenn pages="3" files="4" width="800" height="1200" size="5"/>';
+
+describe('parseNfoFacts', () => {
+  it('reads the element, alone or among the information', () => {
+    expect(parseNfoFacts(ELEMENT)).toEqual(FACTS);
+    expect(parseNfoFacts(`<book><title>A</title>\n ${ELEMENT}\n</book>`)).toEqual(FACTS);
+  });
+
+  it.each([
+    ['a missing value', '<skeudenn pages="3" files="4" width="800" height="1200"/>'],
+    ['a repeated value', ELEMENT.replace('/>', ' size="5"/>')],
+    ['a zero', ELEMENT.replace('width="800"', 'width="0"')],
+    ['a negative value', ELEMENT.replace('width="800"', 'width="-8"')],
+    ['a fraction', ELEMENT.replace('width="800"', 'width="8.5"')],
+    ['a value out of bounds', ELEMENT.replace('pages="3"', 'pages="999999999"')],
+    ['a huge value', ELEMENT.replace('size="5"', 'size="99999999999999999999"')],
+    ['fewer files than pages', ELEMENT.replace('files="4"', 'files="2"')],
+    ['two elements', `${ELEMENT}${ELEMENT}`],
+    ['an element inside a comment', `<!-- ${ELEMENT} -->`],
+    ['an element inside CDATA', `<a><![CDATA[${ELEMENT}]]></a>`],
+    ['an unclosed comment', `${ELEMENT}<!--`],
+    ['an overlong element', ELEMENT.replace('/>', ` ${'x'.repeat(600)}/>`)],
+    ['no element', '<title>A</title>'],
+  ])('ignores %s', (_name, text) => {
+    expect(parseNfoFacts(text)).toBeNull();
+  });
+
+  it.each(['<a ', '<a "', '<!--', '<![CDATA[', '<?', '</a ', '<', '<skeudenn x '])(
+    'takes linear time on a file of %j',
+    (piece) => {
+      const text = piece.repeat(Math.floor(MAX_NFO_BYTES / piece.length));
+      const start = performance.now();
+      parseNfoFacts(text);
+      spliceNfoFacts(Buffer.from(text), FACTS);
+      expect(performance.now() - start).toBeLessThan(1000);
+    },
+  );
+});
+
+describe('spliceNfoFacts', () => {
+  const splice = (text: string) => spliceNfoFacts(Buffer.from(text, 'latin1'), FACTS)?.toString('latin1') ?? null;
+
+  it('adds the element before the closing tag of the root, keeping every other byte', () => {
+    const before = '<?xml version="1.0" encoding="ISO-8859-1"?>\r\n<movie>\r\n  <title>Ast\xe9rix</title>\r\n</movie>\r\nhttp://example.org/x\r\n';
+    expect(splice(before)).toBe(before.replace('</movie>', `  ${ELEMENT}\r\n</movie>`));
+  });
+
+  it('is not fooled by a closing tag in a comment or CDATA', () => {
+    const before = '<book><a>x</a></book><!-- </book> --><![CDATA[</book>]]>';
+    expect(splice(before)).toBe(`<book><a>x</a>${ELEMENT}</book><!-- </book> --><![CDATA[</book>]]>`);
+  });
+
+  it('replaces its own element where it is, and keeps one only', () => {
+    const old = ELEMENT.replace('size="5"', 'size="9"');
+    expect(splice(`<book>${old}<title>A</title></book>`)).toBe(`<book>${ELEMENT}<title>A</title></book>`);
+    expect(splice(`<book>${old}<t>A</t>${old}</book>`)).toBe(`<book>${ELEMENT}<t>A</t></book>`);
+  });
+
+  it('changes nothing when the facts are already there', () => {
+    expect(splice(`<book>${ELEMENT}</book>`)).toBeNull();
+  });
+
+  it.each([
+    ['plain text', 'Scanned by someone'],
+    ['loose elements', '<title>A</title>\n<series>B</series>'],
+    ['a single value', '<title>A</title>'],
+    ['no closing tag', '<book><title>'],
+    ['an unclosed comment', '<book><a>x</a></book><!--'],
+    ['UTF-16', '\xff\xfe<\x00a\x00>\x00'],
+    ['a result over the size limit', `<book><a>${'x'.repeat(MAX_NFO_BYTES - 30)}</a></book>`],
+    ['a file over the size limit', `<book><a>${'x'.repeat(MAX_NFO_BYTES)}</a></book>`],
+  ])('leaves %s alone', (_name, text) => {
+    expect(splice(text)).toBeNull();
+  });
+});
+
+describe('completeNfo', () => {
+  async function comic(nfo: string | Buffer): Promise<string> {
+    const d = await mkdtemp(path.join(tmpdir(), 'skeudenn-nfo-'));
+    dirs.push(d);
+    const file = path.join(d, 'Tome 1.cbz');
+    await writeFile(file, '12345');
+    await writeFile(nfoPathFor(file), nfo);
+    return file;
+  }
+  const entry = (file: string) => ({
+    title: 'Un', series: null, volume: null, releaseDate: null, language: null, credits: [], path: file, ...FACTS,
+  });
+
+  it('adds the facts to an existing file, byte for byte otherwise, then leaves it alone', async () => {
+    const latin1 = Buffer.from('<book>\n  <title>Ast\xe9rix</title>\n</book>\n', 'latin1');
+    const file = await comic(latin1);
+    expect(await completeNfo(entry(file))).toBe(true);
+    const after = await readFile(nfoPathFor(file));
+    expect(after.toString('latin1')).toBe(latin1.toString('latin1').replace('</book>', `  ${ELEMENT}\n</book>`));
+    expect(await completeNfo(entry(file))).toBe(false);
+    expect(await readdir(path.dirname(file))).toEqual(['Tome 1.cbz', 'Tome 1.nfo']);
+  });
+
+  it('writes nothing for unmeasured pages, another file size, a missing comic or no .nfo', async () => {
+    const text = '<book><a>x</a></book>';
+    const file = await comic(text);
+    expect(await completeNfo({ ...entry(file), avgPageWidth: null })).toBe(false);
+    expect(await completeNfo({ ...entry(file), fileSize: 6 })).toBe(false);
+    await rm(file);
+    expect(await completeNfo(entry(file))).toBe(false);
+    expect(await readFile(nfoPathFor(file), 'utf8')).toBe(text);
+    await rm(nfoPathFor(file));
+    await writeFile(file, '12345');
+    expect(await completeNfo(entry(file))).toBe(false);
+  });
+
+  it('writes no facts to a .nfo two comics share', async () => {
+    const file = await comic('<book><a>x</a></book>');
+    await writeFile(file.replace(/cbz$/, 'pdf'), '12345');
+    expect(await completeNfo(entry(file))).toBe(false);
+    await writeNfo(entry(file));
+    expect(parseNfoFacts(await readFile(nfoPathFor(file), 'utf8'))).toBeNull();
+  });
+
+  it('does not touch a symbolic link', async (ctx) => {
+    const file = await comic('');
+    const precious = path.join(path.dirname(file), 'precious.txt');
+    await writeFile(precious, '<book><a>x</a></book>');
+    await rm(nfoPathFor(file));
+    try {
+      await symlink(precious, nfoPathFor(file));
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === 'EPERM' || code === 'EACCES') ctx.skip('symbolic links cannot be created here');
+      throw error;
+    }
+    expect(await completeNfo(entry(file))).toBe(false);
+    expect(await readFile(precious, 'utf8')).toBe('<book><a>x</a></book>');
+  });
+
+  it('is part of a file written whole', async () => {
+    const file = await comic('');
+    await writeNfo(entry(file));
+    expect((await readNfoFor(file))?.facts).toEqual(FACTS);
+  });
+});
+
 describe('readNfoFor', () => {
   async function dir(): Promise<string> {
     const d = await mkdtemp(path.join(tmpdir(), 'skeudenn-nfo-'));
@@ -92,7 +248,7 @@ describe('readNfoFor', () => {
   it('reads the sidecar of the same name', async () => {
     const d = await dir();
     await writeFile(nfoPathFor(path.join(d, 'Tome 1.cbz')), '<title>Un</title>');
-    expect(await readNfoFor(path.join(d, 'Tome 1.cbz'))).toEqual({ title: 'Un' });
+    expect(await readNfoFor(path.join(d, 'Tome 1.cbz'))).toEqual({ metadata: { title: 'Un' }, facts: null });
   });
 
   it('ignores a missing or oversized file', async () => {
@@ -137,7 +293,7 @@ describe('buildNfo', () => {
 });
 
 describe('writeNfo', () => {
-  const base = { title: 'Un', series: null, volume: null, releaseDate: null, language: null, credits: [] };
+  const base = { title: 'Un', series: null, volume: null, releaseDate: null, language: null, credits: [], ...UNMEASURED };
 
   it('replaces the sidecar, leaving no temporary file', async () => {
     const d = await mkdtemp(path.join(tmpdir(), 'skeudenn-nfo-'));
@@ -176,7 +332,7 @@ describe('writeNfo', () => {
 });
 
 describe('writeNfoIfMissing', () => {
-  const base = { title: 'Un', series: null, volume: null, releaseDate: null, language: null, credits: [] };
+  const base = { title: 'Un', series: null, volume: null, releaseDate: null, language: null, credits: [], ...UNMEASURED };
 
   it('creates the sidecar, then never overwrites it', async () => {
     const d = await mkdtemp(path.join(tmpdir(), 'skeudenn-nfo-'));

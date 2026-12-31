@@ -168,6 +168,7 @@ export class LibraryRepository {
 
   /**
    * Registers a comic as just opened: creates it on first open, else refreshes its metadata.
+   * A file whose size or page count changed loses its measured page size, to be measured again.
    * Never touches `rating`/`tags` nor the looked-up metadata (series, credits…), which are only
    * ever set by the user, and keeps a locked title instead of the file-name-derived `title`.
    */
@@ -183,8 +184,15 @@ export class LibraryRepository {
         id = existing.id;
         const newTitle = existing.title_locked !== 0 ? existing.title : title;
         this.db
-          .prepare('UPDATE library SET title = ?, page_count = ?, file_count = ?, file_size = ? WHERE id = ?')
-          .run(newTitle, pageCount, fileCount, fileSize, id);
+          // The right-hand sides read the values before this update.
+          .prepare(
+            `UPDATE library SET
+               avg_page_width = CASE WHEN file_size = ? AND page_count = ? THEN avg_page_width END,
+               avg_page_height = CASE WHEN file_size = ? AND page_count = ? THEN avg_page_height END,
+               title = ?, page_count = ?, file_count = ?, file_size = ?
+             WHERE id = ?`,
+          )
+          .run(fileSize, pageCount, fileSize, pageCount, newTitle, pageCount, fileCount, fileSize, id);
       } else {
         id = randomUUID();
         // The personal columns of `library` are no longer read (see migration 7): they keep their defaults.
@@ -357,7 +365,8 @@ export class LibraryRepository {
    * Adds a comic discovered by a folder scan. Unlike `touch`, an entry that already exists is left
    * completely alone — a scan is not a read, so it must not bump `last_opened_at` or refresh
    * metadata behind the user's back. New rows get `last_opened_at = added_at`, which is what puts
-   * a freshly scanned batch at the top of the library list.
+   * a freshly scanned batch at the top of the library list. `pageSize` is the average page size when
+   * it is already known (read from the `.nfo`), so the background measure skips the book.
    */
   register(
     filePath: string,
@@ -365,6 +374,7 @@ export class LibraryRepository {
     pageCount: number,
     fileCount: number,
     fileSize: number,
+    pageSize?: { width: number; height: number },
   ): 'created' | 'existing' {
     if (this.hasPath(filePath)) {
       return 'existing';
@@ -373,10 +383,21 @@ export class LibraryRepository {
     this.db
       .prepare(
         `INSERT INTO library
-           (id, path, title, page_count, added_at, last_opened_at, file_count, file_size)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+           (id, path, title, page_count, added_at, last_opened_at, file_count, file_size, avg_page_width, avg_page_height)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(randomUUID(), this.codec.encode(filePath), title, pageCount, now, now, fileCount, fileSize);
+      .run(
+        randomUUID(),
+        this.codec.encode(filePath),
+        title,
+        pageCount,
+        now,
+        now,
+        fileCount,
+        fileSize,
+        pageSize?.width ?? null,
+        pageSize?.height ?? null,
+      );
     return 'created';
   }
 
@@ -581,6 +602,11 @@ export class LibraryRepository {
   updateImageStats(id: string, width: number, height: number): LibraryEntry | null {
     this.db.prepare('UPDATE library SET avg_page_width = ?, avg_page_height = ? WHERE id = ?').run(width, height, id);
     return this.get(id);
+  }
+
+  /** Forgets the measured page size, after the pages were replaced: the background scan measures them again. */
+  clearImageStats(id: string): void {
+    this.db.prepare('UPDATE library SET avg_page_width = NULL, avg_page_height = NULL WHERE id = ?').run(id);
   }
 
   /** Stores the archive's entry count and size on disk, after the file was rewritten; returns the updated entry, or null if the id is unknown. */

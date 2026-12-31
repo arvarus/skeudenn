@@ -31,6 +31,8 @@ export interface ImageStatsScannerOptions {
   onProgress: (progress: ImageScanProgress) => void;
   /** Called with the entries just updated, at most once per `flushIntervalMs` and when the run ends. */
   onUpdated: (entries: LibraryEntry[]) => void;
+  /** Called with each book just measured, before the next one (to complete its `.nfo`). A failure is ignored. */
+  onMeasured?: (entry: LibraryEntry) => Promise<unknown>;
   /** Spacing of `onUpdated` calls, so a large library doesn't send one message per book. Defaults to 500 ms. */
   flushIntervalMs?: number;
 }
@@ -40,7 +42,7 @@ export interface ImageStatsScannerOptions {
  * is skipped for the rest of the session and tried again at the next start: its columns stay null.
  */
 export function createImageStatsScanner(repo: LibraryRepository, options: ImageStatsScannerOptions): ImageStatsScanner {
-  const { measure, isOnlineOnly = async () => false, onProgress, onUpdated, flushIntervalMs = 500 } = options;
+  const { measure, isOnlineOnly = async () => false, onProgress, onUpdated, onMeasured, flushIntervalMs = 500 } = options;
   const gaveUp = new Set<string>();
   let progress: ImageScanProgress = { running: false, processed: 0, total: 0 };
   let current: Promise<void> | undefined;
@@ -80,8 +82,10 @@ export function createImageStatsScanner(repo: LibraryRepository, options: ImageS
             }
             const average = await measure(entry.path);
             const saved = average ? repo.updateImageStats(entry.id, average.width, average.height) : null;
-            if (saved) updated.push(saved);
-            else if (!average) gaveUp.add(entry.id);
+            if (saved) {
+              updated.push(saved);
+              await onMeasured?.(saved).catch(() => undefined);
+            } else if (!average) gaveUp.add(entry.id);
           } catch {
             gaveUp.add(entry.id);
           }

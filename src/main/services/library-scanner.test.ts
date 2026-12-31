@@ -2,12 +2,12 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { LibraryRepository } from '../db/library-repository';
 import { migrate } from '../db/schema';
 import { isSupportedComicFile } from '../../shared/comic';
-import { collectComicFiles, scanIntoLibrary } from './library-scanner';
+import { collectComicFiles, registerComicFile, scanIntoLibrary } from './library-scanner';
 
 const roots: string[] = [];
 
@@ -235,5 +235,46 @@ describe('scanIntoLibrary', () => {
     migrate(db);
     const summary = await scanIntoLibrary(new LibraryRepository(db), root, () => undefined, async () => ({ pageCount: 1, fileCount: 1 }));
     expect(summary.cancelled).toBe(false);
+  });
+});
+
+describe('registerComicFile', () => {
+  const facts = (size: number) => `<skeudenn pages="3" files="4" width="800" height="1200" size="${size}"/>`;
+
+  async function register(nfo: string) {
+    const root = await tree(['a.cbz']);
+    const file = path.join(root, 'a.cbz');
+    await writeFile(file, '12345');
+    await writeFile(path.join(root, 'a.nfo'), nfo);
+    const db = new DatabaseSync(':memory:');
+    migrate(db);
+    const repo = new LibraryRepository(db);
+    const inspect = vi.fn(async () => ({ pageCount: 10, fileCount: 11 }));
+    const result = await registerComicFile(repo, file, inspect);
+    return { repo, inspect, entry: repo.list()[0], result };
+  }
+
+  it('does not open a comic whose .nfo holds the facts of a file of that size', async () => {
+    const { repo, inspect, entry } = await register(facts(5));
+    expect(inspect).not.toHaveBeenCalled();
+    expect(entry).toMatchObject({ title: 'a', pageCount: 3, fileCount: 4, fileSize: 5, avgPageWidth: 800, avgPageHeight: 1200 });
+    expect(repo.unmeasured()).toEqual([]);
+  });
+
+  it('applies the information beside the facts', async () => {
+    const { inspect, entry } = await register(`<book><title>Titre</title>${facts(5)}</book>`);
+    expect(inspect).not.toHaveBeenCalled();
+    expect(entry).toMatchObject({ title: 'Titre', pageCount: 3 });
+  });
+
+  it.each([
+    ['another file size', facts(6)],
+    ['a partial set', '<skeudenn pages="3" size="5"/>'],
+    ['no facts', '<title>Titre</title>'],
+  ])('opens the comic for %s', async (_name, nfo) => {
+    const { repo, inspect, entry } = await register(nfo);
+    expect(inspect).toHaveBeenCalledOnce();
+    expect(entry).toMatchObject({ pageCount: 10, fileCount: 11, avgPageWidth: null });
+    expect(repo.unmeasured()).toHaveLength(1);
   });
 });

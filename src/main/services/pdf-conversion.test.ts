@@ -300,6 +300,16 @@ describe('createPdfConverter', () => {
       expect(await readFile(file, 'utf8')).toBe('someone else');
     });
 
+    it('forgets the page size measured on the PDF, the CBZ having the size of its images', async () => {
+      const { id } = await addBook('book.pdf');
+      repo.updateImageStats(id, 1700, 2200);
+      const { converter } = setup();
+
+      await converter.convert(id);
+
+      expect(repo.get(id)).toMatchObject({ avgPageWidth: null, avgPageHeight: null });
+    });
+
     it('stops when the run is cancelled and leaves the book as it was', async () => {
       const { file, id } = await addBook('book.pdf');
       const { converter, notify, lock } = setup();

@@ -68,8 +68,41 @@ export async function collectComicFiles(directory: string, ignoreHiddenFolders =
 }
 
 /**
- * Adds every comic under `directory` to the library. Each file has to be opened to learn its page
- * count — that's the slow part, and why `onProgress` reports file by file. Files already in the
+ * Registers one comic the library doesn't have, with what its `.nfo` says. When the `.nfo` holds the
+ * archive's facts and the file still has the size they record, the archive isn't opened at all (not even
+ * to make its cover, which is made later when missing); only the file's size is looked at, so a cloud
+ * placeholder isn't downloaded. Otherwise `inspect` opens it. The `.nfo`'s information is applied to the
+ * new row only. `created` is false when another run registered the file meanwhile. Throws when the file
+ * can't be opened.
+ */
+export async function registerComicFile(
+  repo: LibraryRepository,
+  filePath: string,
+  inspect: (filePath: string) => Promise<ArchiveSummary>,
+): Promise<{ created: boolean; id: string | null }> {
+  const nfo = await readNfoFor(filePath);
+  const title = path.basename(filePath, path.extname(filePath));
+  let facts = nfo?.facts ?? null;
+  if (facts && (await stat(filePath)).size !== facts.fileSize) facts = null;
+
+  let status: 'created' | 'existing';
+  if (facts) {
+    const pageSize = { width: facts.avgPageWidth, height: facts.avgPageHeight };
+    status = repo.register(filePath, title, facts.pageCount, facts.fileCount, facts.fileSize, pageSize);
+  } else {
+    const { pageCount, fileCount } = await inspect(filePath);
+    const { size } = await stat(filePath);
+    status = repo.register(filePath, title, pageCount, fileCount, size);
+  }
+  const id = repo.idOfPath(filePath);
+  if (status === 'created' && id && nfo?.metadata) repo.updateMetadata(id, nfo.metadata);
+  return { created: status === 'created', id };
+}
+
+/**
+ * Adds every comic under `directory` to the library. A file has to be opened to learn its page
+ * count, unless its `.nfo` records it (see {@link registerComicFile}) — that's the slow part, and why
+ * `onProgress` reports file by file. Files already in the
  * library are skipped without being opened, and one unreadable file only costs itself (`failed`),
  * never the rest of the scan. Opening is `inspect`'s job (the decoder process, which also caches the
  * cover): the scanner itself never parses an archive, it only owns the walk and the database.
@@ -103,22 +136,14 @@ export async function scanIntoLibrary(
     }
 
     try {
-      const { pageCount, fileCount } = await inspect(filePath);
-      const { size } = await stat(filePath);
-      const title = path.basename(filePath, path.extname(filePath));
+      const { created, id } = await registerComicFile(repo, filePath, inspect);
       // Another run may have registered the file while it was being opened.
-      if (repo.register(filePath, title, pageCount, fileCount, size) === 'existing') {
+      if (!created) {
         summary.skipped += 1;
         continue;
       }
       summary.added += 1;
-      const id = repo.idOfPath(filePath);
-      if (id) {
-        summary.addedEntries.push({ id, path: filePath });
-        // A `.nfo` next to the comic documents the new row (never an existing one).
-        const nfo = await readNfoFor(filePath);
-        if (nfo) repo.updateMetadata(id, nfo);
-      }
+      if (id) summary.addedEntries.push({ id, path: filePath });
     } catch (error) {
       summary.failed += 1;
       if (summary.failures.length < MAX_REPORTED_FAILURES) {

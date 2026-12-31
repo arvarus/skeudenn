@@ -4,11 +4,16 @@
  * it is read through a size cap, tags are matched flatly (no XML parser, hence no entities beyond
  * the five predefined ones, no DTD, no external reference), every value is cleaned and bounded, and
  * a value that doesn't fit its field is dropped.
+ *
+ * It can also carry the facts of the archive (`<skeudenn pages files width height size/>`, ADR 0038),
+ * which let a scan register the comic without opening it. That element is added to a user's file by
+ * splicing bytes, never by decoding and re-encoding it. Everything here runs in linear time.
  * @module
  */
-import { readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { lstat, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
+import { SUPPORTED_COMIC_EXTENSIONS } from '../../shared/comic';
 import { CREDIT_ROLES, type CreditInput, type CreditRole, type LibraryEntry, type MetadataUpdate } from '../../shared/library';
 import { validReleaseDate } from '../../shared/release-date';
 import { splitPersonName } from '../../shared/title-parsing';
@@ -178,9 +183,182 @@ export function parseNfo(text: string): MetadataUpdate | null {
   return Object.keys(update).length > 0 ? update : null;
 }
 
+/** What a `.nfo` records about the archive itself, so that a scan doesn't have to open it. */
+export interface ArchiveFacts {
+  pageCount: number;
+  fileCount: number;
+  avgPageWidth: number;
+  avgPageHeight: number;
+  /** Size of the comic file the other values were read from: they only count for a file of that size. */
+  fileSize: number;
+}
+
+/** The element holding the facts, and the attribute of each. */
+const FACTS_ELEMENT = 'skeudenn';
+const FACT_ATTRIBUTES: [string, keyof ArchiveFacts, number][] = [
+  ['pages', 'pageCount', 100_000],
+  ['files', 'fileCount', 1_000_000],
+  ['width', 'avgPageWidth', 1_000_000],
+  ['height', 'avgPageHeight', 1_000_000],
+  ['size', 'fileSize', Number.MAX_SAFE_INTEGER],
+];
+/** Longest attribute text of the facts element that is looked at. */
+const MAX_FACTS_ATTRIBUTES = 500;
+
+/** The values when all five are whole numbers in their bounds and agree with each other, else null. */
+function validFacts(values: Partial<ArchiveFacts>): ArchiveFacts | null {
+  for (const [, key, max] of FACT_ATTRIBUTES) {
+    const value = values[key];
+    if (value === undefined || !Number.isSafeInteger(value) || value < 1 || value > max) return null;
+  }
+  const facts = values as ArchiveFacts;
+  // Every page is a file of the archive.
+  return facts.fileCount >= facts.pageCount ? facts : null;
+}
+
+function factsElement(facts: ArchiveFacts): string {
+  const attributes = FACT_ATTRIBUTES.map(([name, key]) => `${name}="${facts[key]}"`).join(' ');
+  return `<${FACTS_ELEMENT} ${attributes}/>`;
+}
+
+interface Tag {
+  kind: 'open' | 'close' | 'empty';
+  /** Lower case. */
+  name: string;
+  start: number;
+  end: number;
+  /** Between the name and the end of an opening tag. */
+  attributes: string;
+}
+
+const TAG_NAME = /[A-Za-z_:][\w.:-]*/y;
+
+/**
+ * The tags of `text`, in order, leaving out what is inside comments, CDATA sections and processing
+ * instructions, in one pass. Null when one of those, or a quoted attribute, is never closed: nothing can
+ * then be said about where the elements are.
+ */
+function scanTags(text: string): Tag[] | null {
+  const tags: Tag[] = [];
+  let from = 0;
+  for (;;) {
+    const start = text.indexOf('<', from);
+    if (start === -1) return tags;
+    const skipped = (['<!--', '<![CDATA[', '<?'] as const).find((opening) => text.startsWith(opening, start));
+    if (skipped) {
+      const closing = skipped === '<!--' ? '-->' : skipped === '<?' ? '?>' : ']]>';
+      const end = text.indexOf(closing, start + skipped.length);
+      if (end === -1) return null;
+      from = end + closing.length;
+      continue;
+    }
+    const isClose = text[start + 1] === '/';
+    TAG_NAME.lastIndex = start + (isClose ? 2 : 1);
+    const name = TAG_NAME.exec(text)?.[0];
+    const afterName = TAG_NAME.lastIndex;
+    const next = text[afterName];
+    from = start + 1;
+    if (!name || !(next === '>' || (next === '/' && !isClose) || isSpace(next))) continue;
+    let cursor = afterName;
+    while (cursor < text.length && text[cursor] !== '>' && text[cursor] !== '<') {
+      const quote = text[cursor];
+      if (!isClose && (quote === '"' || quote === "'")) {
+        const closing = text.indexOf(quote, cursor + 1);
+        if (closing === -1) return null;
+        cursor = closing;
+      }
+      cursor++;
+    }
+    // Not a tag after all: go on from whatever interrupted it.
+    from = cursor;
+    if (text[cursor] !== '>') continue;
+    from = cursor + 1;
+    const empty = !isClose && text[cursor - 1] === '/';
+    tags.push({
+      kind: isClose ? 'close' : empty ? 'empty' : 'open',
+      name: name.toLowerCase(),
+      start,
+      end: cursor + 1,
+      attributes: isClose ? '' : text.slice(afterName, empty ? cursor - 1 : cursor),
+    });
+  }
+}
+
+const isFactsElement = (tag: Tag) => tag.kind === 'empty' && tag.name === FACTS_ELEMENT;
+
+/**
+ * The archive facts a `.nfo` holds: its single `<skeudenn … />` element (outside comments and CDATA),
+ * with the five values present and plausible. Null otherwise: several elements, a missing, repeated or
+ * out of range value, or a malformed file.
+ */
+export function parseNfoFacts(text: string): ArchiveFacts | null {
+  const elements = scanTags(text)?.filter(isFactsElement);
+  if (elements?.length !== 1 || elements[0].attributes.length > MAX_FACTS_ATTRIBUTES) return null;
+  const found = new Map<string, string>();
+  for (const [, name, double, single] of elements[0].attributes.matchAll(/([\w.:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) {
+    if (found.has(name)) return null;
+    found.set(name, double ?? single);
+  }
+  const values: Partial<ArchiveFacts> = {};
+  for (const [name, key] of FACT_ATTRIBUTES) {
+    const value = found.get(name);
+    if (value === undefined || !/^\d{1,16}$/.test(value)) return null;
+    values[key] = Number(value);
+  }
+  return validFacts(values);
+}
+
+/**
+ * The bytes of the `.nfo` `file` with `facts` in it: its own `<skeudenn/>` element is replaced, else one
+ * is added just before the closing tag of the root element. Every other byte stays as it was: the file
+ * is read one byte per character (Latin-1), so a position in the text is a position in the file whatever
+ * its encoding, and nothing is re-encoded. Null when there is nothing to change or it isn't safe: UTF-16
+ * or binary content, a malformed file, no root element closed at the end of its elements (plain text,
+ * loose elements), or a result over `MAX_NFO_BYTES`.
+ */
+export function spliceNfoFacts(file: Buffer, facts: ArchiveFacts): Buffer | null {
+  if (file.length > MAX_NFO_BYTES || file.includes(0)) return null;
+  if ((file[0] === 0xff && file[1] === 0xfe) || (file[0] === 0xfe && file[1] === 0xff)) return null;
+  const text = file.toString('latin1');
+  const tags = scanTags(text);
+  if (!tags) return null;
+  const element = factsElement(facts);
+  const own = tags.filter(isFactsElement);
+  let edits: { start: number; end: number; text: string }[];
+  if (own.length > 0) {
+    if (own.length === 1 && text.slice(own[0].start, own[0].end) === element) return null;
+    edits = own.map((tag, index) => ({ start: tag.start, end: tag.end, text: index === 0 ? element : '' }));
+  } else {
+    const root = tags.find((tag) => tag.kind !== 'close');
+    const last = tags.findLast((tag) => tag.kind === 'close');
+    // The last closing tag must be the root's, after its child elements: inside a value, the element would
+    // become part of it.
+    if (!root || !last || root.kind !== 'open' || root.name !== last.name) return null;
+    if (!text.slice(0, last.start).trimEnd().endsWith('>')) return null;
+    const eol = text.includes('\r\n') ? '\r\n' : '\n';
+    const ownLine = text[last.start - 1] === '\n';
+    edits = [{ start: last.start, end: last.start, text: ownLine ? `  ${element}${eol}` : element }];
+  }
+  const parts: Buffer[] = [];
+  let from = 0;
+  for (const edit of edits) {
+    parts.push(file.subarray(from, edit.start), Buffer.from(edit.text, 'latin1'));
+    from = edit.end;
+  }
+  parts.push(file.subarray(from));
+  const result = Buffer.concat(parts);
+  return result.length <= MAX_NFO_BYTES ? result : null;
+}
+
 /** The `.nfo` that goes with a comic: same folder, same name. */
 export function nfoPathFor(comicPath: string): string {
   return path.join(path.dirname(comicPath), `${path.basename(comicPath, path.extname(comicPath))}.nfo`);
+}
+
+/** What a `.nfo` holds: the book's information and the facts of its archive, each null when it has none. */
+export interface NfoContent {
+  metadata: MetadataUpdate | null;
+  facts: ArchiveFacts | null;
 }
 
 /**
@@ -188,12 +366,14 @@ export function nfoPathFor(comicPath: string): string {
  * or is larger than `MAX_NFO_BYTES`, when it can't be read, or when it holds nothing usable: a
  * sidecar never makes an addition fail.
  */
-export async function readNfoFor(comicPath: string): Promise<MetadataUpdate | null> {
+export async function readNfoFor(comicPath: string): Promise<NfoContent | null> {
   const nfo = nfoPathFor(comicPath);
   try {
     const info = await stat(nfo);
     if (!info.isFile() || info.size > MAX_NFO_BYTES) return null;
-    return parseNfo(await readFile(nfo, 'utf8'));
+    const text = await readFile(nfo, 'utf8');
+    const content = { metadata: parseNfo(text), facts: parseNfoFacts(text) };
+    return content.metadata || content.facts ? content : null;
   } catch {
     return null;
   }
@@ -205,9 +385,13 @@ function escapeXml(text: string): string {
 
 /**
  * The `.nfo` text describing a library entry, in the shape `parseNfo()` reads back: the title, the
- * series, volume, date and language when known, and one `<author role="…">First Last</author>` per credit.
+ * series, volume, date and language when known, one `<author role="…">First Last</author>` per credit,
+ * and the archive's facts when given (`parseNfoFacts()`).
  */
-export function buildNfo(entry: Pick<LibraryEntry, 'title' | 'series' | 'volume' | 'releaseDate' | 'language' | 'credits'>): string {
+export function buildNfo(
+  entry: Pick<LibraryEntry, 'title' | 'series' | 'volume' | 'releaseDate' | 'language' | 'credits'>,
+  facts: ArchiveFacts | null = null,
+): string {
   const lines = ['<?xml version="1.0" encoding="UTF-8"?>', '<book>', `  <title>${escapeXml(entry.title)}</title>`];
   const fields: [string, string | null][] = [
     ['series', entry.series],
@@ -222,23 +406,76 @@ export function buildNfo(entry: Pick<LibraryEntry, 'title' | 'series' | 'volume'
     const name = [credit.firstName, credit.lastName].filter(Boolean).join(' ');
     lines.push(`  <author role="${credit.role}">${escapeXml(name)}</author>`);
   }
+  if (facts) lines.push(`  ${factsElement(facts)}`);
   lines.push('</book>', '');
   return lines.join('\n');
 }
 
+/** What the writers take of a library entry. */
+export type NfoEntry = Parameters<typeof buildNfo>[0] &
+  Pick<LibraryEntry, 'path' | 'pageCount' | 'fileCount' | 'fileSize' | 'avgPageWidth' | 'avgPageHeight'>;
+
+/** The facts the library has of a book, null while they are incomplete (pages not measured yet). */
+function recordedFacts(entry: NfoEntry): ArchiveFacts | null {
+  return validFacts({
+    pageCount: entry.pageCount,
+    fileCount: entry.fileCount,
+    avgPageWidth: entry.avgPageWidth ?? undefined,
+    avgPageHeight: entry.avgPageHeight ?? undefined,
+    fileSize: entry.fileSize,
+  });
+}
+
+/** Whether another comic of the same folder and name (`Tome 1.cbr` beside `Tome 1.cbz`) uses the same `.nfo`. */
+async function sharesNfo(comicPath: string): Promise<boolean> {
+  const stem = nfoPathFor(comicPath).slice(0, -'.nfo'.length);
+  for (const extension of SUPPORTED_COMIC_EXTENSIONS) {
+    for (const candidate of [`${stem}.${extension}`, `${stem}.${extension.toUpperCase()}`]) {
+      if (candidate.toLowerCase() === comicPath.toLowerCase()) continue;
+      if (await stat(candidate).then((info) => info.isFile(), () => false)) return true;
+    }
+  }
+  return false;
+}
+
 /**
- * Writes the `.nfo` of a library entry next to its comic, replacing the one that is there: the
- * user just accepted new information for it. Returns whether the file was written; any failure
- * (read-only folder, file gone) is reported as `false`, the information being saved in the library
- * anyway.
+ * Whether `facts` may be written beside the comic: the file on disk still has the size they were read
+ * from (old facts are never stamped with a new size), and the `.nfo` is this comic's alone (two comics
+ * sharing one would overwrite each other's facts at every run).
  */
-export async function writeNfo(entry: Parameters<typeof buildNfo>[0] & { path: string }): Promise<boolean> {
-  const target = nfoPathFor(entry.path);
-  // Written aside then renamed: `rename` replaces a symbolic link itself, where `writeFile` would write
-  // through it into whatever it points at (a link planted in a folder of comics).
+async function writable(comicPath: string, facts: ArchiveFacts): Promise<boolean> {
+  try {
+    return (await stat(comicPath)).size === facts.fileSize && !(await sharesNfo(comicPath));
+  } catch {
+    return false;
+  }
+}
+
+async function currentFacts(entry: NfoEntry): Promise<ArchiveFacts | null> {
+  const facts = recordedFacts(entry);
+  return facts && (await writable(entry.path, facts)) ? facts : null;
+}
+
+/**
+ * The `.nfo` writes run one at a time: a measure completing a file while a lookup's save replaces it
+ * would otherwise put the old text back.
+ */
+let lastWrite: Promise<unknown> = Promise.resolve();
+
+function inTurn<T>(write: () => Promise<T>): Promise<T> {
+  const result = lastWrite.then(write);
+  lastWrite = result.catch(() => undefined);
+  return result;
+}
+
+/**
+ * Writes `content` aside then renames it over `target`: `rename` replaces a symbolic link itself, where
+ * `writeFile` would write through it into whatever it points at (a link planted in a folder of comics).
+ */
+async function replaceFile(target: string, content: string | Buffer): Promise<boolean> {
   const temporary = `${target}.${process.pid}.tmp`;
   try {
-    await writeFile(temporary, buildNfo(entry), { encoding: 'utf8', flag: 'wx' });
+    await writeFile(temporary, content, { flag: 'wx' });
     await rename(temporary, target);
     return true;
   } catch {
@@ -248,15 +485,53 @@ export async function writeNfo(entry: Parameters<typeof buildNfo>[0] & { path: s
 }
 
 /**
- * Writes the `.nfo` of a library entry next to its comic unless one is already there (whatever it
- * holds, it is never overwritten). Returns whether a file was created; any failure (read-only
+ * Writes the `.nfo` of a library entry next to its comic, replacing the one that is there: the
+ * user just accepted new information for it. Returns whether the file was written; any failure
+ * (read-only folder, file gone) is reported as `false`, the information being saved in the library
+ * anyway.
+ */
+export function writeNfo(entry: NfoEntry): Promise<boolean> {
+  return inTurn(async () => replaceFile(nfoPathFor(entry.path), buildNfo(entry, await currentFacts(entry))));
+}
+
+/**
+ * Writes the `.nfo` of a library entry next to its comic unless one is already there (which this never
+ * touches, see {@link completeNfo}). Returns whether a file was created; any failure (read-only
  * folder, file gone) is reported as `false`: a sidecar never makes a resynchronization fail.
  */
-export async function writeNfoIfMissing(entry: Parameters<typeof buildNfo>[0] & { path: string }): Promise<boolean> {
-  try {
-    await writeFile(nfoPathFor(entry.path), buildNfo(entry), { encoding: 'utf8', flag: 'wx' });
-    return true;
-  } catch {
-    return false;
-  }
+export function writeNfoIfMissing(entry: NfoEntry): Promise<boolean> {
+  return inTurn(async () => {
+    const target = nfoPathFor(entry.path);
+    // Looked at first, so that a file already there costs no other disk access.
+    if (await lstat(target).then(() => true, () => false)) return false;
+    try {
+      await writeFile(target, buildNfo(entry, await currentFacts(entry)), { encoding: 'utf8', flag: 'wx' });
+      return true;
+    } catch {
+      return false;
+    }
+  });
+}
+
+/**
+ * Adds the archive's facts to the `.nfo` already beside a comic, or brings them up to date, keeping the
+ * rest of the file byte for byte (`spliceNfoFacts()`). Does nothing while the facts are incomplete or
+ * don't match the file on disk, when there is no `.nfo`, or when it is a link, not a regular file or not
+ * safe to extend. Returns whether the file changed; it never fails.
+ */
+export function completeNfo(entry: NfoEntry): Promise<boolean> {
+  const facts = recordedFacts(entry);
+  if (!facts) return Promise.resolve(false);
+  return inTurn(async () => {
+    const target = nfoPathFor(entry.path);
+    try {
+      const info = await lstat(target);
+      if (!info.isFile() || info.size > MAX_NFO_BYTES) return false;
+      const extended = spliceNfoFacts(await readFile(target), facts);
+      if (!extended || !(await writable(entry.path, facts))) return false;
+      return await replaceFile(target, extended);
+    } catch {
+      return false;
+    }
+  });
 }
