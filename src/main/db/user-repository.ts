@@ -3,7 +3,6 @@
  * @module
  */
 import { randomUUID } from 'node:crypto';
-import type { DatabaseSync } from 'node:sqlite';
 
 import { t } from '../../shared/i18n';
 import {
@@ -17,6 +16,7 @@ import {
   type UserResult,
 } from '../../shared/users';
 import { withTransaction } from './transaction';
+import type { Database } from './connection';
 
 interface UserRow {
   id: string;
@@ -42,7 +42,7 @@ function fromRow(row: UserRow): UserProfile {
 export class UserRepository {
   private active: string | null = null;
 
-  constructor(private readonly db: DatabaseSync) {}
+  constructor(private readonly db: Database) {}
 
   /** Everyone, in the order they were created. */
   list(): UserProfile[] {

@@ -3,7 +3,6 @@
  * `SHARED_SETTINGS`, which every user shares in the `settings` table.
  * @module
  */
-import type { DatabaseSync } from 'node:sqlite';
 
 import {
   DEFAULT_SETTINGS,
@@ -13,12 +12,13 @@ import {
   type AppSettings,
 } from '../../shared/settings';
 import { DEFAULT_USER_ID } from '../../shared/users';
+import type { Database } from './connection';
 
 /** Persists application settings (key/value, JSON-encoded) to the local database. */
 export class SettingsRepository {
   /** `userId` says whose settings are read and written (the active user, in the app). */
   constructor(
-    private readonly db: DatabaseSync,
+    private readonly db: Database,
     private readonly userId: () => string = () => DEFAULT_USER_ID,
   ) {}
 

@@ -2,11 +2,11 @@
  * Emptying the library (`data:clear-library`) as one write.
  * @module
  */
-import type { DatabaseSync } from 'node:sqlite';
 
 import type { LibraryRepository } from './library-repository';
 import type { ReadingListRepository } from './reading-list-repository';
 import { withTransaction } from './transaction';
+import type { Database } from './connection';
 
 /** What {@link clearLibraryData} deleted. */
 export interface ClearedLibrary {
@@ -22,7 +22,7 @@ export interface ClearedLibrary {
  * instead of lists emptied of a library that is still there. `db` must be the database both repositories use.
  */
 export function clearLibraryData(
-  db: DatabaseSync,
+  db: Database,
   libraryRepo: LibraryRepository,
   readingListRepo: ReadingListRepository,
 ): ClearedLibrary {

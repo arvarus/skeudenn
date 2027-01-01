@@ -4,11 +4,11 @@
  * Electron and of any real thread: the main process passes the function that starts the worker.
  * @module
  */
-import type { DatabaseSync } from 'node:sqlite';
 
 import type { BackupInfo } from '../../shared/data';
 import { errorText } from '../../shared/errors';
 import { createBackup } from './backup-service';
+import type { Database } from './connection';
 
 /** What the worker is told: the open database's file and the folder the copy goes in. */
 export interface BackupJob {
@@ -105,7 +105,7 @@ export function createBackupRunner(spawn: (job: BackupJob) => BackupWorker): Bac
  * before the worker existed, so a backup is never lost to it. A failure of the copy itself is not retried.
  * An in-memory database, which has no file for the worker to open, is copied on the calling thread too.
  */
-export function createBackupMaker(runner: BackupRunner, db: DatabaseSync): (directory: string) => Promise<BackupInfo> {
+export function createBackupMaker(runner: BackupRunner, db: Database): (directory: string) => Promise<BackupInfo> {
   return async (directory) => {
     const databaseFile = db.location();
     if (databaseFile === null) return createBackup(db, directory);

@@ -3,7 +3,6 @@
  * @module
  */
 import { randomUUID } from 'node:crypto';
-import type { DatabaseSync } from 'node:sqlite';
 
 import {
   READ_TAG,
@@ -17,6 +16,7 @@ import { DEFAULT_USER_ID } from '../../shared/users';
 import { PeopleRepository } from './people-repository';
 import { IDENTITY_PATHS, type PathCodec } from './path-roots';
 import { withTransaction } from './transaction';
+import type { Database } from './connection';
 
 interface LibraryRow {
   id: string;
@@ -114,7 +114,7 @@ export class LibraryRepository {
    * absolute ones everything else works with: no method takes or returns a stored path.
    */
   constructor(
-    private readonly db: DatabaseSync,
+    private readonly db: Database,
     private readonly userId: () => string = () => DEFAULT_USER_ID,
     private readonly codec: PathCodec = IDENTITY_PATHS,
   ) {

@@ -2,16 +2,16 @@
  * Persistence of the achievements the user has earned (the `user_achievements` table).
  * @module
  */
-import type { DatabaseSync } from 'node:sqlite';
 
 import { isAchievementId, type AchievementId, type UnlockedAchievement } from '../../shared/achievements';
 import { DEFAULT_USER_ID } from '../../shared/users';
 import { withTransaction } from './transaction';
+import type { Database } from './connection';
 
 /** The active user's earned achievements, which stay earned when the books that earned them are removed. */
 export class AchievementRepository {
   constructor(
-    private readonly db: DatabaseSync,
+    private readonly db: Database,
     private readonly userId: () => string = () => DEFAULT_USER_ID,
   ) {}
 

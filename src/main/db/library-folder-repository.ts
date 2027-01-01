@@ -5,11 +5,11 @@
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { DatabaseSync } from 'node:sqlite';
 
 import type { UnlinkedFolder } from '../../shared/library';
 import { PathRoots } from './path-roots';
 import { FIRST_USER_ID } from './schema';
+import type { Database } from './connection';
 
 interface FolderRow {
   id: string;
@@ -30,7 +30,7 @@ function samePath(a: string, b: string): boolean {
  */
 export class LibraryFolderRepository {
   constructor(
-    private readonly db: DatabaseSync,
+    private readonly db: Database,
     private readonly roots: PathRoots = new PathRoots(),
     private readonly userId: () => string = () => FIRST_USER_ID,
   ) {}

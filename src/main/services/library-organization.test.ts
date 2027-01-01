@@ -418,6 +418,24 @@ describe('library organization and resynchronization', () => {
       expect(repo.list()[0].path.startsWith(root)).toBe(false);
     });
 
+    it('releases the lock when the active user cannot be read', async () => {
+      const resync = createResynchronizer(
+        repo,
+        folders,
+        settings,
+        decoder as unknown as DecoderClient,
+        notify,
+        imageScanner as unknown as ImageStatsScanner,
+        organizer,
+        () => {
+          throw new Error('disk I/O error');
+        },
+      );
+
+      await expect(resync.run()).resolves.toMatchObject({ status: 'error' });
+      expect(organizer.lock.busy()).toBe(false);
+    });
+
     it('stops when cancelled: keeps what it added, stores no date and organizes nothing', async () => {
       const source = await folderWith(['a.cbz', 'b.cbz']);
       const root = await folderWith([]);

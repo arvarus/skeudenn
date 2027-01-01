@@ -4,7 +4,8 @@
  * @module
  */
 import type { ImageScanProgress, LibraryEntry } from '../../shared/library';
-import { logFileFailure } from '../logging/debug-log';
+import { describeError, logDebug, logFileFailure } from '../logging/debug-log';
+import { DatabaseUnavailableError } from '../db/connection';
 import type { LibraryRepository } from '../db/library-repository';
 import type { PageSizeAverage } from '../decoder/protocol';
 
@@ -12,7 +13,8 @@ import type { PageSizeAverage } from '../decoder/protocol';
 export interface ImageStatsScanner {
   /**
    * Measures every book that has not been yet. Does nothing more when a run is already going: it
-   * looks for new books again before it ends. Resolves when the queue is empty; never rejects.
+   * looks for new books again before it ends. Resolves when the queue is empty, or when the database
+   * can't be reached (the books left are measured by a later call); never rejects.
    */
   kick(): Promise<void>;
   /** Where the scan is now, for a window that opens (or loads) while it runs. */
@@ -28,6 +30,11 @@ export interface ImageStatsScannerOptions {
    * later in the session: they are measured once opened. Defaults to never.
    */
   isOnlineOnly?: (filePath: string) => Promise<boolean>;
+  /**
+   * Whether the database can be read, asked after a failed measure: when it can't, the drive or share is
+   * likely gone, and the book isn't given up on. Defaults to always.
+   */
+  isDatabaseReachable?: () => boolean;
   /** Called as the scan advances. */
   onProgress: (progress: ImageScanProgress) => void;
   /** Called with the entries just updated, at most once per `flushIntervalMs` and when the run ends. */
@@ -44,6 +51,7 @@ export interface ImageStatsScannerOptions {
  */
 export function createImageStatsScanner(repo: LibraryRepository, options: ImageStatsScannerOptions): ImageStatsScanner {
   const { measure, isOnlineOnly = async () => false, onProgress, onUpdated, onMeasured, flushIntervalMs = 500 } = options;
+  const { isDatabaseReachable = () => true } = options;
   const gaveUp = new Set<string>();
   let progress: ImageScanProgress = { running: false, processed: 0, total: 0 };
   let current: Promise<void> | undefined;
@@ -66,7 +74,7 @@ export function createImageStatsScanner(repo: LibraryRepository, options: ImageS
     };
 
     try {
-      for (;;) {
+      scan: for (;;) {
         // Looked up again once the queue is empty: books added meanwhile are measured in the same run.
         const queue = repo.unmeasured().filter((entry) => !gaveUp.has(entry.id));
         if (queue.length === 0) break;
@@ -89,6 +97,8 @@ export function createImageStatsScanner(repo: LibraryRepository, options: ImageS
             } else if (!average) gaveUp.add(entry.id);
           } catch (error) {
             logFileFailure('page measure', entry.path, error);
+            // Not the book's fault: the run ends here, and this book is measured by a later one.
+            if (error instanceof DatabaseUnavailableError || !isDatabaseReachable()) break scan;
             gaveUp.add(entry.id);
           }
           processed += 1;
@@ -104,9 +114,11 @@ export function createImageStatsScanner(repo: LibraryRepository, options: ImageS
 
   return {
     kick() {
-      current ??= run().finally(() => {
-        current = undefined;
-      });
+      current ??= run()
+        .catch((error: unknown) => logDebug('warn', 'main', `page measure stopped: ${describeError(error)}`))
+        .finally(() => {
+          current = undefined;
+        });
       return current;
     },
     status: () => progress,

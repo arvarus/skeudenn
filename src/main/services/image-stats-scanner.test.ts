@@ -2,6 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { ImageScanProgress, LibraryEntry } from '../../shared/library';
+import { DatabaseUnavailableError } from '../db/connection';
 import { LibraryRepository } from '../db/library-repository';
 import { migrate } from '../db/schema';
 import { createImageStatsScanner } from './image-stats-scanner';
@@ -28,6 +29,52 @@ function setup(
 }
 
 describe('createImageStatsScanner', () => {
+  it('does not give up on the books while the database cannot be reached, and never rejects', async () => {
+    const { repo, scanner, progress } = setup(async () => ({ width: 10, height: 20 }));
+    repo.register('/a.cbz', 'a', 10, 10, 1);
+    const update = vi.spyOn(repo, 'updateImageStats').mockImplementationOnce(() => {
+      throw new DatabaseUnavailableError();
+    });
+
+    await scanner.kick();
+    expect(repo.unmeasured()).toHaveLength(1);
+    expect(progress.at(-1)?.running).toBe(false);
+
+    // The list itself can't be read.
+    const list = vi.spyOn(repo, 'unmeasured').mockImplementationOnce(() => {
+      throw new DatabaseUnavailableError();
+    });
+    await expect(scanner.kick()).resolves.toBeUndefined();
+    list.mockRestore();
+
+    await scanner.kick();
+    expect(update).toHaveBeenCalledTimes(2);
+    expect(repo.unmeasured()).toEqual([]);
+  });
+
+  it('does not give up on a book whose measure failed because the share of the database dropped', async () => {
+    let dropped = true;
+    const db = new DatabaseSync(':memory:');
+    migrate(db);
+    const repo = new LibraryRepository(db);
+    repo.register('/a.cbz', 'a', 10, 10, 1);
+    const scanner = createImageStatsScanner(repo, {
+      measure: async () => {
+        if (dropped) throw new Error('ENOENT');
+        return { width: 10, height: 20 };
+      },
+      isDatabaseReachable: () => !dropped,
+      onProgress: () => undefined,
+      onUpdated: () => undefined,
+    });
+
+    await scanner.kick();
+    dropped = false;
+    await scanner.kick();
+
+    expect(repo.unmeasured()).toEqual([]);
+  });
+
   it('never opens a cloud placeholder', async () => {
     const measure = vi.fn(async () => ({ width: 10, height: 10 }));
     const { repo, scanner } = setup(measure, async (filePath) => filePath === '/cloud.cbz');

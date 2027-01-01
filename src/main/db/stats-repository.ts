@@ -2,10 +2,10 @@
  * Persistence of the reading history behind the statistics page.
  * @module
  */
-import type { DatabaseSync } from 'node:sqlite';
 
 import { READING_HISTORY_LIMIT, type ReadingHistoryEntry, type ReadingStats } from '../../shared/stats';
 import { DEFAULT_USER_ID } from '../../shared/users';
+import type { Database } from './connection';
 
 /** `YYYY-MM-DD` of `date` in the local time zone (what "that day" means to the user). */
 export function localDay(date: Date): string {
@@ -17,7 +17,7 @@ export function localDay(date: Date): string {
 /** Records the time the active user spent reading and reads their history back. */
 export class StatsRepository {
   constructor(
-    private readonly db: DatabaseSync,
+    private readonly db: Database,
     private readonly userId: () => string = () => DEFAULT_USER_ID,
   ) {}
 

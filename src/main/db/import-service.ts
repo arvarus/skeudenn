@@ -5,7 +5,6 @@
 import { randomUUID } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
-import type { DatabaseSync } from 'node:sqlite';
 
 import { isSupportedComicFile } from '../../shared/comic';
 import { t } from '../../shared/i18n';
@@ -16,6 +15,7 @@ import type { LibraryRepository } from './library-repository';
 import type { ReadingListRepository } from './reading-list-repository';
 import type { SettingsRepository } from './settings-repository';
 import { withTransaction } from './transaction';
+import type { Database } from './connection';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -189,7 +189,7 @@ export function parseExport(raw: string): ExportedData {
  * `db` must be the database the three repositories were built on.
  */
 export function applyImport(
-  db: DatabaseSync,
+  db: Database,
   libraryRepo: LibraryRepository,
   settingsRepo: SettingsRepository,
   readingListRepo: ReadingListRepository,

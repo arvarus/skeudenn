@@ -1,6 +1,8 @@
 // Words and formats shared across the app: generic actions, units.
 export default {
   appName: 'Skeudenn',
+  databaseUnavailable:
+    'The library database can’t be reached: nothing can be saved for now. Check that its drive or network share is available; Skeudenn reconnects on its own.',
   cancel: 'Cancel',
   close: 'Close',
   open: 'Open',

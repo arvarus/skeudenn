@@ -45,6 +45,7 @@ An ADR records one structural decision: the context, what was decided, and what 
 | [0039](./0039-missing-files-offered-not-removed-at-startup.md) | Missing files are offered for removal at start-up, never removed unasked | Accepted |
 | [0040](./0040-opt-in-debug-logs.md) | Opt-in debug logs, in files that stay on the computer | Accepted |
 | [0041](./0041-measure-page-sizes-from-entry-heads.md) | Page sizes measured from the start of each entry, the limit on `measure` counting inactivity | Accepted |
+| [0042](./0042-reconnect-the-database-after-an-io-error.md) | The database connection is replaced after an I/O error | Accepted |
 
 These first four ADRs were written after the fact, from the code and its comments, then checked by the maintainer.
 

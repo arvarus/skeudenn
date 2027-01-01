@@ -1,10 +1,10 @@
 import { writeFile } from 'node:fs/promises';
-import type { DatabaseSync } from 'node:sqlite';
 
 import type { ClearCacheResult, ClearLibraryResult, ExportResult, ImportResult } from '../../shared/data';
 import { t } from '../../shared/i18n';
 import { errorText } from '../../shared/errors';
 import { clearLibraryData } from '../db/clear-library';
+import type { Database } from '../db/connection';
 import { buildExport, exportFileName } from '../db/export-service';
 import { applyImport, parseExport, readExportFile } from '../db/import-service';
 import type { DecoderClient } from '../decoder/decoder-client';
@@ -30,7 +30,7 @@ export const DATA_CHANNELS = {
 /** What {@link registerDataIpc} works with, built once in `main.ts`. */
 export interface DataIpcDependencies {
   /** The database, for the import's single transaction and the clearing. */
-  db: DatabaseSync;
+  db: Database;
   /** The library, as the active user sees it. */
   libraryRepo: LibraryRepository;
   /** The settings, exported and replaced by an import. */

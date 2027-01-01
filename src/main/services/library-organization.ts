@@ -330,13 +330,14 @@ export function createResynchronizer(
     async run(onProgress = () => undefined, { removeMissing = true } = {}) {
       const signal = organizer.lock.tryStart('resync');
       if (!signal) return { status: 'error', message: organizer.lock.busyMessage() };
-      const startedBy = activeUser();
       running = true;
       const report = (progress: ScanProgress) => {
         latest = progress.phase === 'done' ? null : progress;
         onProgress(progress);
       };
       try {
+        // Inside the `try`: it reads the database, and the lock must be released if that fails.
+        const startedBy = activeUser();
         // Read once, for the user who started the run: a switch of user meanwhile doesn't change the walk.
         const settingsOfRun = settings.getAll();
         const summary = await resyncLibrary(

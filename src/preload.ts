@@ -331,6 +331,10 @@ export interface DatabaseApi {
   restoreBackup(name: string): Promise<RestoreBackupResult>;
   /** Cancels a restoration that has not been applied yet. */
   cancelRestore(): Promise<void>;
+  /** Whether the database can be read and written; false while its file can't be reached (a share that dropped). */
+  isAvailable(): Promise<boolean>;
+  /** Subscribes to the database becoming unreachable (false) or reconnected (true); returns the unsubscribe function. */
+  onAvailability(listener: (available: boolean) => void): () => void;
 }
 
 /**
@@ -490,6 +494,8 @@ const api: SkeudennApi = {
     createBackup: () => ipcRenderer.invoke('database:create-backup'),
     restoreBackup: (name) => ipcRenderer.invoke('database:restore-backup', name),
     cancelRestore: () => ipcRenderer.invoke('database:cancel-restore'),
+    isAvailable: () => ipcRenderer.invoke('database:is-available'),
+    onAvailability: (listener) => subscribe('database:availability', listener),
   },
   metadata: {
     search: (query) => ipcRenderer.invoke('metadata:search', query),
