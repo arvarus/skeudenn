@@ -21,6 +21,7 @@ import {
   type ScanFailure,
   type ScanProgress,
 } from '../../shared/library';
+import { logFileFailure } from '../logging/debug-log';
 import { errorText } from '../../shared/errors';
 import type { LibraryRepository } from '../db/library-repository';
 import type { CleanedArchive, JunkEntry } from './cbz-cleaner';
@@ -110,6 +111,7 @@ export function groupJunk(books: readonly PlannedBook[]): CleanupGroup[] {
 
 /** Notes why the book at `filePath` failed, up to `MAX_REPORTED_FAILURES` books. */
 function reportFailure(failures: ScanFailure[], filePath: string, error: unknown): void {
+  logFileFailure('cleanup', filePath, error);
   if (failures.length < MAX_REPORTED_FAILURES) {
     failures.push({ path: filePath, reason: errorText(error) });
   }

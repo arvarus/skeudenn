@@ -5,6 +5,7 @@
  */
 import { ipcMain, type IpcMainInvokeEvent } from 'electron';
 
+import { logIpcFailure, logIpcResult } from '../logging/debug-log';
 import { assertTrustedSender } from './trusted-sender';
 import type { ArgsParser } from './validate';
 
@@ -20,7 +21,21 @@ export function handle<A extends unknown[], R>(
   fn: (event: IpcMainInvokeEvent, ...args: A) => R,
 ): void {
   ipcMain.handle(channel, (event, ...raw: unknown[]) => {
-    assertTrustedSender(event);
-    return fn(event, ...parse(raw));
+    // What fails or how a long run ended goes to the debug log: the channel and the answer, never the arguments.
+    const failed = (error: unknown): never => {
+      logIpcFailure(channel, error);
+      throw error;
+    };
+    const answered = <T>(result: T): T => {
+      logIpcResult(channel, result);
+      return result;
+    };
+    try {
+      assertTrustedSender(event);
+      const result = fn(event, ...parse(raw));
+      return result instanceof Promise ? result.then(answered, failed) : answered(result);
+    } catch (error) {
+      return failed(error);
+    }
   });
 }

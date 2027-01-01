@@ -6,12 +6,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { LibraryRepository } from '../db/library-repository';
 import { migrate } from '../db/schema';
+import { setDebugSink } from '../logging/debug-log';
 import { createLibraryRunLock } from './library-organization';
 import { createMissingFilesCheck, findMissingFiles, type MissingFilesFs } from './missing-files';
 
 const roots: string[] = [];
 
 afterEach(async () => {
+  setDebugSink(null);
   await Promise.all(roots.map((root) => rm(root, { recursive: true, force: true })));
   roots.length = 0;
 });
@@ -128,6 +130,15 @@ describe('createMissingFilesCheck', () => {
     await check.check();
     expect(announce).not.toHaveBeenCalled();
     expect(check.take()).toBeNull();
+  });
+
+  it('records how the check ended in the debug log: counts, never the books', async () => {
+    const lines: string[] = [];
+    setDebugSink((level, source, message) => lines.push(`${level} ${source} ${message}`));
+    const { check } = await setup(['here.cbz'], ['gone.cbz', path.join('gone-folder', 'lost.cbz')]);
+    await check.check();
+    expect(lines).toContain('info main missing files check: deleted=1 inaccessible=1');
+    expect(lines.join()).not.toContain('.cbz');
   });
 
   it('removes exactly the chosen books from the database, announces it and touches no file', async () => {

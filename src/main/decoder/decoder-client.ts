@@ -7,6 +7,7 @@ import type { ConvertedArchive } from '../services/cbr-converter';
 import type { Deflate64Converted } from '../services/cbz-deflate64';
 import type { CleanedArchive, JunkEntry } from '../services/cbz-cleaner';
 import { currentLanguage, t, type Language } from '../../shared/i18n';
+import { logDebug } from '../logging/debug-log';
 import type {
   ArchiveSummary,
   CoverState,
@@ -25,7 +26,7 @@ export interface DecoderChannel {
   /** Registers the receiver of the process's answers (once, right after spawning). */
   onResponse(listener: (message: DecoderResponse) => void): void;
   /** Registers what runs when the process is gone, crashed or killed (once, right after spawning). */
-  onExit(listener: () => void): void;
+  onExit(listener: (code?: number) => void): void;
   /** Stops the process. */
   kill(): void;
 }
@@ -34,6 +35,8 @@ interface Pending {
   resolve: (result: never) => void;
   reject: (error: Error) => void;
   timer?: ReturnType<typeof setTimeout>;
+  /** What the call was, for the debug log. */
+  call: string;
 }
 
 /** How long the calls that open a file may take before the decoder process is abandoned (ADR 0018). */
@@ -41,6 +44,11 @@ const OPEN_TIMEOUT_MS = 60_000;
 
 /** The calls bounded by a timeout: the ones that parse a whole file on untrusted input. */
 const TIMED_METHODS: ReadonlySet<DecoderMethod> = new Set<DecoderMethod>(['open', 'inspect', 'measure', 'listJunk']);
+
+/** The calls whose first argument is a file path: it is named when one fails. */
+const PATH_METHODS: ReadonlySet<DecoderMethod> = new Set<DecoderMethod>([
+  'open', 'inspect', 'measure', 'listJunk', 'convertCbr', 'hasDeflate64', 'convertDeflate64', 'cleanArchive', 'thumbnail', 'setThumbnail',
+]);
 
 /**
  * Calls into the decoder process, started on the first call. When it dies (a native crash, an
@@ -58,6 +66,7 @@ export class DecoderClient {
   private nextId = 1;
   private language: Language = currentLanguage();
   private sidecarCovers = true;
+  private disposed = false;
 
   /** `spawn` starts a decoder process; `thumbnailsDirectory` is where its thumbnail cache lives. */
   constructor(
@@ -160,6 +169,7 @@ export class DecoderClient {
 
   /** Stops the decoder process (app quit); a later call would start another one. */
   dispose(): void {
+    this.disposed = true;
     this.channel?.kill();
   }
 
@@ -170,7 +180,8 @@ export class DecoderClient {
     const channel = this.ensureChannel();
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
-      const pending: Pending = { resolve: resolve as Pending['resolve'], reject };
+      const call = PATH_METHODS.has(method) ? `${method} ${String(args[0])}` : method;
+      const pending: Pending = { resolve: resolve as Pending['resolve'], reject, call };
       if (TIMED_METHODS.has(method)) {
         pending.timer = setTimeout(() => this.abandon(channel, id), this.timeoutMs);
       }
@@ -186,7 +197,7 @@ export class DecoderClient {
     const channel = this.spawn();
     this.channel = channel;
     channel.onResponse((response) => this.settle(response));
-    channel.onExit(() => this.handleExit(channel));
+    channel.onExit((code) => this.handleExit(channel, code));
     channel.post({ type: 'init', thumbnailsDirectory: this.thumbnailsDirectory, language: this.language, sidecarCovers: this.sidecarCovers });
     return channel;
   }
@@ -201,13 +212,19 @@ export class DecoderClient {
     if (response.ok) {
       pending.resolve(response.result as never);
     } else {
+      logDebug('warn', 'decoder', `${pending.call} failed: ${response.message}`);
       pending.reject(new Error(response.message));
     }
   }
 
-  private handleExit(channel: DecoderChannel): void {
+  private handleExit(channel: DecoderChannel, code?: number): void {
     if (this.channel !== channel) {
       return;
+    }
+    // Ending it on purpose (the app quits) is not a crash.
+    if (!this.disposed) {
+      const waiting = [...this.pending.values()].map((pending) => pending.call);
+      logDebug('error', 'decoder', `process gone (exit code ${code ?? 'unknown'})${waiting.length > 0 ? ` during ${waiting.join(', ')}` : ''}`);
     }
     this.channel = undefined;
     this.rejectAll(t('errors:decoder.crashed'));
@@ -222,6 +239,7 @@ export class DecoderClient {
     const hung = this.pending.get(id);
     this.pending.delete(id);
     clearTimeout(hung?.timer);
+    logDebug('error', 'decoder', `${hung?.call} timed out after ${this.timeoutMs} ms: process killed`);
     hung?.reject(new Error(t('errors:decoder.timeout')));
     this.rejectAll(t('errors:decoder.crashed'));
     channel.kill();

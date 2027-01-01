@@ -4,6 +4,7 @@
  * @module
  */
 import type { ImageScanProgress, LibraryEntry } from '../../shared/library';
+import { logFileFailure } from '../logging/debug-log';
 import type { LibraryRepository } from '../db/library-repository';
 import type { PageSizeAverage } from '../decoder/protocol';
 
@@ -86,7 +87,8 @@ export function createImageStatsScanner(repo: LibraryRepository, options: ImageS
               updated.push(saved);
               await onMeasured?.(saved).catch(() => undefined);
             } else if (!average) gaveUp.add(entry.id);
-          } catch {
+          } catch (error) {
+            logFileFailure('page measure', entry.path, error);
             gaveUp.add(entry.id);
           }
           processed += 1;

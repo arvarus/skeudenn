@@ -43,6 +43,7 @@ An ADR records one structural decision: the context, what was decided, and what 
 | [0037](./0037-open-the-database-after-the-first-paint.md) | The database is opened once the page is painted, and a lost page load is retried | Accepted |
 | [0038](./0038-archive-facts-in-the-nfo.md) | The `.nfo` records the archive's facts, so a scan needn't open it | Accepted |
 | [0039](./0039-missing-files-offered-not-removed-at-startup.md) | Missing files are offered for removal at start-up, never removed unasked | Accepted |
+| [0040](./0040-opt-in-debug-logs.md) | Opt-in debug logs, in files that stay on the computer | Accepted |
 
 These first four ADRs were written after the fact, from the code and its comments, then checked by the maintainer.
 

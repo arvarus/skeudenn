@@ -16,6 +16,7 @@ import {
   type OrphanFoldersCountResult,
   type ScanProgress,
 } from '../../shared/library';
+import { logFileFailure } from '../logging/debug-log';
 import type { SettingsRepository } from '../db/settings-repository';
 import type { LibraryRunLock } from './library-organization';
 import { firstFreeName, markParked, organizedFolderProblem, requireTrashFolder } from './organized-folder';
@@ -130,7 +131,8 @@ export function createFolderCleaner(settings: SettingsRepository, lock: LibraryR
             await moveFolder(folder, parked);
             await markParked(parked);
             result.moved++;
-          } catch {
+          } catch (error) {
+            logFileFailure('orphan folder cleaning', folder, error);
             result.failed++;
           }
         }

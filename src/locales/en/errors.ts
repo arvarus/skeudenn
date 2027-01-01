@@ -101,6 +101,10 @@ export default {
     avatarUnreadable: 'Could not read this image: {{message}}',
     lastUser: 'The last remaining user can’t be deleted.',
   },
+  debug: {
+    saveFailed: 'Could not save the debug mode: {{message}}',
+    openFailed: 'Could not open the logs folder: {{message}}',
+  },
   startup: {
     title: 'Skeudenn could not start',
     failed: 'The library could not be opened: {{message}}',

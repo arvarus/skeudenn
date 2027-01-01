@@ -28,6 +28,7 @@ import { isInside } from '../path-containment';
 import type { PdfJobs } from '../pdf/pdf-runner';
 import { convertingTemporaryPath } from '../pdf/protocol';
 import { isOnlineOnly } from './cloud-files';
+import { logFileFailure } from '../logging/debug-log';
 import { coverSidecarPath } from './cover-sidecar';
 import { moveFile } from './library-organizer';
 import type { LibraryNotifier, LibraryRunLock } from './library-organization';
@@ -145,6 +146,7 @@ export function createPdfConverter(
         }
         return analysis;
       } catch (error) {
+        logFileFailure('PDF analysis', id, error);
         return { status: 'error', message: errorText(error) };
       } finally {
         onProgress({ phase: 'done', processed: 0, total: 0, currentFile: '' });
@@ -240,6 +242,7 @@ export function createPdfConverter(
             await removeWithRetry(convertingTemporaryPath(to));
           }
         }
+        logFileFailure('PDF conversion', from ?? id, error);
         const failure = t('errors:pdfConversion.failed', { message: errorText(error) });
         return { status: 'error', message: stillParked ? `${failure} ${t('errors:pdfConversion.stillParked', { path: stillParked })}` : failure };
       } finally {

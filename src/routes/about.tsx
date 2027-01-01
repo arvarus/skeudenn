@@ -3,6 +3,7 @@ import { BookText, Bug, Check, Code, Copy, Download, MessageCircle, RefreshCw, S
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { DebugSection } from '@/components/debug-section';
 import { SettingsSection } from '@/components/settings-section';
 import { Button } from '@/components/ui/button';
 import { useSettings } from '@/hooks/use-settings';
@@ -113,6 +114,8 @@ function AboutPage() {
           )}
         </div>
       </SettingsSection>
+
+      <DebugSection />
 
       <SettingsSection title={t('links')}>
         <div className="flex flex-wrap gap-2">

@@ -18,6 +18,7 @@ import type {
 } from '../../shared/library';
 import type { LibraryOrganization } from '../../shared/settings';
 import { errorText } from '../../shared/errors';
+import { describeError, logDebug } from '../logging/debug-log';
 import type { LibraryFolderRepository } from '../db/library-folder-repository';
 import type { LibraryRepository } from '../db/library-repository';
 import type { SettingsRepository } from '../db/settings-repository';
@@ -88,9 +89,11 @@ export function createLibraryRunLock(): LibraryRunLock {
       holder = run;
       taken += 1;
       controller = new AbortController();
+      logDebug('info', 'main', `run started: ${run}`);
       return controller.signal;
     },
     end() {
+      if (holder) logDebug('info', 'main', `run ended: ${holder}${controller?.signal.aborted ? ' (stopped)' : ''}`);
       holder = null;
       controller = null;
       for (const resolve of waiting.splice(0)) resolve();
@@ -383,6 +386,7 @@ export function createResynchronizer(
           organization,
         };
       } catch (error) {
+        logDebug('error', 'main', `resynchronization failed: ${describeError(error)}`);
         return { status: 'error', message: errorText(error) };
       } finally {
         running = false;

@@ -18,6 +18,7 @@ import {
   writeFileNamePointer,
   writeLocationPointer,
 } from '../db/db-location';
+import { describeError, logDebug } from '../logging/debug-log';
 import type { SettingsRepository } from '../db/settings-repository';
 import { openDialogFor } from './dialogs';
 import type { NotifyDataChange } from './data-changes';
@@ -137,6 +138,7 @@ export async function runBackup(
     notify({ scope: 'settings', values: { lastBackupAt: backup.createdAt } });
     return { status: 'created', backup };
   } catch (error) {
+    logDebug('warn', 'main', `backup failed: ${describeError(error)}`);
     return { status: 'error', message: t('errors:backup.failed', { message: errorText(error) }) };
   }
 }

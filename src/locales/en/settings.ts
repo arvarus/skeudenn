@@ -345,5 +345,11 @@ export default {
     upToDate: 'You are using the latest version.',
     updateAvailable: 'Version {{version}} is available.',
     download: 'Download',
+    debugTitle: 'Troubleshooting',
+    debugMode: 'Debug mode: write log files',
+    debugHint: 'Records what the app does and what fails (start-up, long runs, errors), including the names and paths of your comic files, with your home folder shown as ~. The files stay on this computer: nothing is sent anywhere. Attach them to a bug report. Applies to every user, without a restart.',
+    debugForced: 'The app was started with --debug: logs are written until it is closed, whatever this box says.',
+    openLogs: 'Open the logs folder',
+    noLogs: 'No log has been written yet.',
   },
 };
