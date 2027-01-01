@@ -75,6 +75,7 @@ const RUN_CHANNELS: ReadonlySet<string> = new Set([
   'library:clean-folders',
   'library:remove',
   'library:remove-many',
+  'library:remove-missing-files',
   'data:export',
   'data:import',
   'data:clear-library',

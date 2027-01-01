@@ -13,6 +13,7 @@ import { t } from '../../shared/i18n';
 import type { MissingBook, MissingFileKind, MissingFiles, RemoveMissingResult } from '../../shared/library';
 import type { LibraryRepository } from '../db/library-repository';
 import { ROOT_PREFIX } from '../db/path-roots';
+import { logDebug } from '../logging/debug-log';
 import type { LibraryRunLock } from './library-organization';
 import type { RemovalDecoder } from './library-removal';
 
@@ -189,6 +190,9 @@ export function createMissingFilesCheck({
         // A folder relinked meanwhile changes paths without the lock.
         if (kind && repo.get(entry.id)?.path === entry.path) books.set(entry.id, { ...entry, kind });
       }
+      // It holds no run lock, so this is its only trace in the debug log: counts, never the books.
+      const deleted = [...books.values()].filter((book) => book.kind === 'deleted').length;
+      logDebug('info', 'main', `missing files check: deleted=${deleted} inaccessible=${books.size - deleted}`);
       if (books.size === 0) return;
       plan = { token: randomUUID(), books, taken: false };
       announce();

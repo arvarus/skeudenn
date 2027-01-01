@@ -16,6 +16,11 @@ describe('IPC log', () => {
     expect(lines).toEqual(['info main library:add-folders: status=ok added=2 cancelled=false']);
   });
 
+  it('records the counts of a removal of missing books', () => {
+    logIpcResult('library:remove-missing-files', { status: 'ok', removed: 2, kept: 1 });
+    expect(lines).toEqual(['info main library:remove-missing-files: status=ok removed=2 kept=1']);
+  });
+
   it('records an error result of any channel, and nothing for an ordinary answer', () => {
     logIpcResult('library:list', []);
     logIpcResult('comic:open', { status: 'ok' });

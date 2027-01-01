@@ -439,7 +439,10 @@ async function runStartup(step: StepRunner, pickedFiles: PickedFiles): Promise<v
     }
     // After the resynchronization above, which holds the lock from this point until its organization is done.
     if (checkMissingFilesOnStartup) {
-      void missingFiles.check().catch((error: unknown) => console.error('Could not look for missing files:', error));
+      void missingFiles.check().catch((error: unknown) => {
+        console.error('Could not look for missing files:', error);
+        logDebug('warn', 'main', `could not look for missing files: ${describeError(error)}`);
+      });
     }
     // Books left unmeasured by an earlier session (or a database from before the measure existed).
     void imageScanner.kick();
