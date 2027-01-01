@@ -7,9 +7,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import type { UnlinkedFolder } from '../../shared/library';
-import { PathRoots } from './path-roots';
+import { PathRoots, ROOT_PREFIX } from './path-roots';
 import { FIRST_USER_ID } from './schema';
 import type { Database } from './connection';
+import type { FolderSettingCodec } from './settings-repository';
 
 interface FolderRow {
   id: string;
@@ -25,10 +26,11 @@ function samePath(a: string, b: string): boolean {
  * stored relative to (see `PathRoots`). The database holds each folder's id and the path it had
  * when added; where it is on *this* machine lives in `roots`. The folders themselves are common
  * (books refer to them), but which of them a resynchronization walks is each user's choice
- * (`user_library_folders`). Kept in the main process only: the renderer never names a path, it
- * only lists them.
+ * (`user_library_folders`). The organized folder is one of them too, common to every user: the shared
+ * setting names it by id (ADR 0043), which is what this class encodes and decodes. Kept in the main
+ * process only: the renderer never names a path, it only lists them.
  */
-export class LibraryFolderRepository {
+export class LibraryFolderRepository implements FolderSettingCodec {
   constructor(
     private readonly db: Database,
     private readonly roots: PathRoots = new PathRoots(),
@@ -85,10 +87,25 @@ export class LibraryFolderRepository {
     });
   }
 
+  /** The id of the organized folder every user shares, when one is chosen. */
+  private sharedId(): string | undefined {
+    const row = this.db.prepare("SELECT value FROM settings WHERE key = 'libraryOrganizationFolder'").get() as
+      | { value: string }
+      | undefined;
+    let stored: unknown;
+    try {
+      stored = row === undefined ? undefined : JSON.parse(row.value);
+    } catch {
+      return undefined;
+    }
+    return typeof stored === 'string' && stored.startsWith(ROOT_PREFIX) ? stored.slice(ROOT_PREFIX.length) : undefined;
+  }
+
   /**
-   * The folders the active user watches that have no path on this machine, in the order they were added.
-   * Scoped like `list()`: a folder the user stopped watching (`removeById()`, `remove()`) is no longer
-   * offered, whatever other users do.
+   * The folders with no path on this machine that the active user watches, and the shared organized
+   * folder (marked `shared`) whoever watches it, in the order they were added. Scoped like `list()`: a
+   * folder the user stopped watching (`removeById()`, `remove()`) is no longer offered, whatever other
+   * users do.
    */
   unlinked(): UnlinkedFolder[] {
     const watched = new Set(
@@ -98,7 +115,10 @@ export class LibraryFolderRepository {
           .all(this.userId()) as { folder_id: string }[]
       ).map((row) => row.folder_id),
     );
-    return this.rows().filter((row) => watched.has(row.id) && this.roots.get(row.id) === undefined);
+    const shared = this.sharedId();
+    return this.rows()
+      .filter((row) => (watched.has(row.id) || row.id === shared) && this.roots.get(row.id) === undefined)
+      .map((row) => (row.id === shared ? { ...row, shared: true } : row));
   }
 
   /** Says where an unlinked folder is on this machine. False when `id` is not a known folder. */
@@ -110,6 +130,26 @@ export class LibraryFolderRepository {
 
   /** Remembers a folder and watches it for the active user; one that is already known is only watched again. */
   add(folderPath: string): void {
+    this.watch(this.record(folderPath));
+  }
+
+  /** The stored form of the organized folder: `root:<folder id>`, recording the folder when it is new. */
+  encodeFolder(folderPath: string): string {
+    return folderPath === '' ? '' : `${ROOT_PREFIX}${this.record(folderPath)}`;
+  }
+
+  /**
+   * Where the organized folder is on this machine. While it hasn't been located here, the path it had
+   * when added: nothing is found there, as for any missing folder, and `unlinked()` offers to locate it.
+   */
+  decodeFolder(stored: string): string {
+    if (!stored.startsWith(ROOT_PREFIX)) return stored;
+    const id = stored.slice(ROOT_PREFIX.length);
+    return this.roots.get(id) ?? this.rows().find((row) => row.id === id)?.path ?? '';
+  }
+
+  /** The id of the folder at `folderPath`, recording it (and where it is here) when it is new. */
+  private record(folderPath: string): string {
     const rows = this.rows();
     const known =
       rows.find((row) => {
@@ -118,15 +158,14 @@ export class LibraryFolderRepository {
       }) ?? rows.find((row) => row.path === folderPath && this.roots.get(row.id) === undefined);
     if (known) {
       this.roots.set(known.id, folderPath);
-      this.watch(known.id);
-      return;
+      return known.id;
     }
     const id = randomUUID();
     this.roots.set(id, folderPath);
     this.db
       .prepare('INSERT INTO library_folders (id, path, added_at, watched) VALUES (?, ?, ?, 1)')
       .run(id, folderPath, new Date().toISOString());
-    this.watch(id);
+    return id;
   }
 
   private watch(folderId: string): void {

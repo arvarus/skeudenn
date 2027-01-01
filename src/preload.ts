@@ -121,7 +121,7 @@ export interface LibraryApi {
   pickFolders(): Promise<PickFoldersResult>;
   /** Second step: adds every comic found under the folders of a `pickFolders` token, recursively, one folder after the other, reporting through `onScanProgress` (each progress then names the folder, `folder`). With `watch`, the folders become library folders, which `resync` walks again; without, nothing is remembered about them and their comics behave like files added one by one. The library organization then moves them all, or offers to (`organization`, once). `cancelRun()` stops the scan before its next file (`cancelled: true`): the comics added stay, the folders not started are skipped, and none is organized. Resolves with `cancelled` for an unknown, expired or already used token; an error result when another run on the files is in progress. */
   addFolders(token: string, watch: boolean): Promise<ScanResult>;
-  /** Opens a native directory picker and makes the chosen folder the library organization's folder (the `libraryOrganizationFolder` setting, which `settings.set` refuses), also remembered among the folders `resync` walks. */
+  /** Opens a native directory picker and makes the chosen folder the library organization's folder for every user (the `libraryOrganizationFolder` setting, which `settings.set` refuses), also remembered among the folders the active user's `resync` walks (every user's does while the organization is on). */
   pickOrganizationFolder(): Promise<PickOrganizationFolderResult>;
   /** Moves into the organized folder the comics an addition offered to move (`organization.pending.token` of its result), each into its own subfolder; a token works once. */
   organize(token: string): Promise<OrganizeResult>;
@@ -161,7 +161,7 @@ export interface LibraryApi {
   listFolders(): Promise<string[]>;
   /** Forgets one of those folders (a path returned by `listFolders`); its comics stay in the library. */
   removeFolder(folder: string): Promise<void>;
-  /** The library folders that have no path on this machine yet (the library was made on another one): their comics are listed but their files can't be found until `relinkFolder`. */
+  /** The library folders that have no path on this machine yet (the library was made on another one), those the active user watches and the shared organized folder: their comics are listed but their files can't be found until `relinkFolder`. */
   listUnlinkedFolders(): Promise<UnlinkedFolder[]>;
   /** Opens a native directory picker to say where an unlinked folder (an `id` returned by `listUnlinkedFolders`) is on this machine; the comics stored relative to it are found again. */
   relinkFolder(id: string): Promise<RelinkFolderResult>;

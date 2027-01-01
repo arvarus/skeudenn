@@ -104,7 +104,7 @@ export default {
     organizationAlways: 'Always move them',
     organizationFolder: 'Organized folder',
     organizationNoFolder: 'No folder chosen yet.',
-    organizationFolderHint: 'Where your added comics are moved when the library organization is on. Each user chooses their own folder; the layout itself is set in Settings › Organization.',
+    organizationFolderHint: 'Where your added comics are moved when the library organization is on. It is the same for every user; the layout itself is set in Settings › Organization.',
     organizationFolderIs: 'Organized folder: {{folder}}',
     organizationFolderNone: 'No organized folder chosen yet: pick it in Settings › Library.',
     organizationChoose: 'Choose…',

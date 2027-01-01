@@ -264,8 +264,10 @@ export interface AppSettings {
    */
   libraryOrganization: LibraryOrganization;
   /**
-   * Folder the library organization moves the comics into (empty until one is chosen). Set only by
-   * the main process, through a folder dialog (`library:pick-organization-folder`): `settings:set` refuses it.
+   * Folder the library organization moves the comics into (empty until one is chosen), common to every
+   * user. Read as a path on this computer (the path it was chosen at while it hasn't been located here),
+   * but stored as a reference to its library folder (ADR 0043). Set only by the main process, through a
+   * folder dialog (`library:pick-organization-folder`): `settings:set` refuses it.
    */
   libraryOrganizationFolder: string;
   /**
@@ -425,6 +427,7 @@ export const SHARED_SETTINGS: readonly (keyof AppSettings)[] = [
   'backupKeep',
   'lastBackupAt',
   'libraryOrganization',
+  'libraryOrganizationFolder',
   'libraryStructure',
   'libraryFileName',
   'libraryVolumePrefix',

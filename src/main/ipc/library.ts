@@ -411,6 +411,8 @@ export function registerLibraryIpc({
       }
       folders.relink(id, filePaths[0]);
       repo.adoptRoots();
+      // The folder found may be the shared organized folder, whose path every window shows.
+      notify({ scope: 'settings', values: { libraryOrganizationFolder: settingsRepo.getAll().libraryOrganizationFolder } });
       notify({ scope: 'library' });
       // Relinked onto a folder the library already knows, two entries may have become one.
       notify({ scope: 'readingLists' });

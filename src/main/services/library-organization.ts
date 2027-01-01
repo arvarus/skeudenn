@@ -320,7 +320,7 @@ export function createResynchronizer(
   notify: LibraryNotifier,
   imageScanner: ImageStatsScanner,
   organizer: LibraryOrganizer,
-  // Who the run is for: the date and the organization are the user's who started it, not whoever is active at the end.
+  // Who the run is for: the date is the user's who started it, not whoever is active at the end.
   activeUser: () => string = () => '',
 ): Resynchronizer {
   // Whether a resynchronization holds the lock, so that `cancel()` stops only a resynchronization.
@@ -357,7 +357,7 @@ export function createResynchronizer(
           settingsOfRun.ignoreHiddenFolders,
           removeMissing,
         );
-        // The user switched meanwhile: the organized folder and the date are now another user's settings.
+        // The user switched meanwhile: the date is now another user's setting, and the run's additions are left where they are.
         // A stopped run is not a resynchronization: no date, and nothing moved after the user asked to stop.
         const sameUser = activeUser() === startedBy;
         const complete = sameUser && !summary.cancelled;
