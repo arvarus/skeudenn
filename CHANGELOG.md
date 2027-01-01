@@ -2,6 +2,14 @@
 
 All notable changes to this project are documented here. This file is maintained by [release-please](https://github.com/googleapis/release-please) from the [Conventional Commits](https://www.conventionalcommits.org/) merged into `master`: don't edit released entries by hand. New versions are inserted above the previous ones.
 
+## [1.1.1](https://github.com/arvarus/skeudenn/compare/v1.1.0...v1.1.1) (2027-01-01)
+
+
+### Bug Fixes
+
+* **db:** survive a database on a network share that drops ([#369](https://github.com/arvarus/skeudenn/issues/369)) ([9115681](https://github.com/arvarus/skeudenn/commit/911568101cd665f71e6569a04968d84131d64637))
+* **library:** measure page sizes without reading whole archives ([#367](https://github.com/arvarus/skeudenn/issues/367)) ([49828bb](https://github.com/arvarus/skeudenn/commit/49828bbadfa75e95378a4de7d39441b09988a75e))
+
 ## [1.1.0](https://github.com/arvarus/skeudenn/compare/v1.0.2...v1.1.0) (2027-01-01)
 
 
