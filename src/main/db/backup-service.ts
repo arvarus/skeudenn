@@ -11,6 +11,7 @@ import type { BackupInfo } from '../../shared/data';
 import { t } from '../../shared/i18n';
 import { errorText } from '../../shared/errors';
 import { configureConnection } from './schema';
+import type { Database } from './connection';
 
 /** Directory holding the copies, beside the database file. */
 export const BACKUP_DIR_NAME = '.skeudenn';
@@ -64,7 +65,7 @@ export function listBackups(databaseDirectory: string): BackupInfo[] {
 }
 
 /** Writes a consistent copy of the open database (`VACUUM INTO`, safe while it is being used) and returns its description. */
-export function createBackup(db: DatabaseSync, databaseDirectory: string, now = new Date()): BackupInfo {
+export function createBackup(db: Database, databaseDirectory: string, now = new Date()): BackupInfo {
   const directory = backupDirectory(databaseDirectory);
   mkdirSync(directory, { recursive: true });
   let suffix = 0;

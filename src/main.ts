@@ -1,12 +1,12 @@
 import { app, BrowserWindow, dialog, session, shell } from 'electron';
 import os from 'node:os';
 import path from 'node:path';
-import type { DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
 import { Worker } from 'node:worker_threads';
 import started from 'electron-squirrel-startup';
 
 import { applyAppMenu } from './main/app-menu';
+import { createBackgroundTasks } from './main/background-tasks';
 import { DecoderClient } from './main/decoder/decoder-client';
 import { spawnDecoderProcess } from './main/decoder/spawn-decoder';
 import { createPdfJobs, createPdfRunner } from './main/pdf/pdf-runner';
@@ -32,7 +32,7 @@ import { createBackupMaker, createBackupRunner } from './main/db/backup-runner';
 import { describeError, logDebug, logRunResult } from './main/logging/debug-log';
 import { createDebugMode, hasDebugFlag, type DebugMode } from './main/logging/debug-mode';
 import { registerDebugIpc } from './main/ipc/debug';
-import { registerDatabaseIpc, runBackup } from './main/ipc/database';
+import { broadcastDatabaseAvailability, registerDatabaseIpc, runBackup } from './main/ipc/database';
 import { registerDataIpc } from './main/ipc/data';
 import {
   announceMissingFiles,
@@ -249,7 +249,7 @@ app.whenReady().then(() => {
   let startup: Promise<void> | undefined;
   registerStartupIpc((sender) => {
     pageGuards.get(sender)?.loaded();
-    startup ??= runStartup(step, pickedFiles).catch((error: unknown) => {
+    startup ??= runStartup(step, pickedFiles, () => quitting).catch((error: unknown) => {
       if (error instanceof StartupCancelled) return;
       // Only the kind of error is logged: a message may name the user's files.
       console.log(`[startup] failed: ${error instanceof Error ? error.name : typeof error}`);
@@ -268,8 +268,9 @@ app.whenReady().then(() => {
  * tasks. Run once, when the first page asks (`app:start`): the order matters, since nothing may write to the
  * library (an IPC call, a resynchronization) before the stored paths are put in order.
  */
-async function runStartup(step: StepRunner, pickedFiles: PickedFiles): Promise<void> {
-  const db: DatabaseSync = await step('open database', openDatabase);
+async function runStartup(step: StepRunner, pickedFiles: PickedFiles, quitting: () => boolean): Promise<void> {
+  const db = await step('open database', openDatabase);
+  const tasks = createBackgroundTasks();
   // Several people share the library; what is personal (ratings, tags, progress, lists, history,
   // achievements, settings) is read and written for the user the app is currently switched to.
   const userRepo = new UserRepository(db);
@@ -307,6 +308,7 @@ async function runStartup(step: StepRunner, pickedFiles: PickedFiles): Promise<v
   const imageScanner = createImageStatsScanner(libraryRepo, {
     measure: (filePath) => decoder.measure(filePath),
     isOnlineOnly,
+    isDatabaseReachable: () => db.isReachable(),
     onProgress: broadcastImageScanProgress,
     onUpdated: (entries) => broadcastDataChange({ scope: 'library', upserted: entries }),
     // The page sizes complete the facts a `.nfo` records, so that the next scan needn't open the book.
@@ -377,7 +379,16 @@ async function runStartup(step: StepRunner, pickedFiles: PickedFiles): Promise<v
     createBackupRunner((job) => new Worker(path.join(__dirname, 'backup-worker.cjs'), { workerData: job })),
     db,
   );
-  registerDatabaseIpc(makeBackup, settingsRepo, broadcastDataChange);
+  registerDatabaseIpc(makeBackup, settingsRepo, broadcastDataChange, () => db.isAvailable());
+  // A database on a share that dropped (ADR 0042): the windows say so, and once it is back they reload what
+  // they show, since a write may have failed meanwhile, and the tasks it stopped run again.
+  db.onChange((event) => {
+    broadcastDatabaseAvailability(event === 'reconnected');
+    if (event !== 'reconnected') return;
+    for (const scope of ['library', 'readingLists', 'settings', 'users'] as const) broadcastDataChange({ scope });
+    tasks.retry();
+    void imageScanner.kick();
+  });
   registerMetadataIpc(settingsRepo, libraryRepo, decoder, broadcastDataChange);
   registerAchievementsIpc(achievementRepo, broadcastDataChange);
 
@@ -388,41 +399,41 @@ async function runStartup(step: StepRunner, pickedFiles: PickedFiles): Promise<v
   });
 
   // The page's calls are answered from here on; the rest waits for its own turn, so they go first.
-  void runBackgroundTasks().catch((error: unknown) => {
-    if (error instanceof StartupCancelled) return;
-    console.error('Could not start the background tasks:', error);
-    logDebug('error', 'main', `could not start the background tasks: ${describeError(error)}`);
-  });
+  void runBackgroundTasks();
 
   async function runBackgroundTasks(): Promise<void> {
     // Leftovers of another database (its location changed) or of a crash between two writes. Only the paths
     // are read; the decoder process starts here, after the long steps.
-    const paths = await step('list the library files', () => libraryRepo.paths());
-    void decoder.pruneThumbnails(paths).catch(() => undefined);
+    await tasks.run('pruning the thumbnails', async () => {
+      const paths = await step('list the library files', () => libraryRepo.paths());
+      void decoder.pruneThumbnails(paths).catch(() => undefined);
+    });
+    // The task above swallows everything: nothing more is started while the app quits.
+    if (quitting()) return;
 
     // Scheduled copies of the database: checked at start-up, then every hour for sessions that stay open.
-    const backupIfDue = () => {
-      const { backupIntervalDays, lastBackupAt } = settingsRepo.getAll();
-      if (isBackupDue(lastBackupAt, backupIntervalDays)) {
-        void runBackup(makeBackup, settingsRepo, broadcastDataChange).then((result) => logRunResult('scheduled backup', result));
-      }
-    };
-    backupIfDue();
-    const backupTimer = setInterval(backupIfDue, 60 * 60 * 1000);
+    const backupIfDue = () =>
+      tasks.run('scheduled backup', () => {
+        const { backupIntervalDays, lastBackupAt } = settingsRepo.getAll();
+        if (isBackupDue(lastBackupAt, backupIntervalDays)) {
+          void runBackup(makeBackup, settingsRepo, broadcastDataChange).then((result) => logRunResult('scheduled backup', result));
+        }
+      });
+    void backupIfDue();
+    const backupTimer = setInterval(() => void backupIfDue(), 60 * 60 * 1000);
     backupTimer.unref();
     app.on('will-quit', () => clearInterval(backupTimer));
 
     // The automatic emptying of `.deletedBySkeudenn` (the active user's setting), at start-up then every hour.
-    const emptyTrashIfDue = () => {
-      const { trashAutoEmpty, trashRetentionDays } = settingsRepo.getAll();
-      if (!trashAutoEmpty) return;
-      void cbrConverter.emptyDeletedOlderThan(trashRetentionDays).then(
-        (result) => result && logRunResult('automatic emptying of .deletedBySkeudenn', result),
-        (error: unknown) => logDebug('warn', 'main', `automatic emptying failed: ${describeError(error)}`),
-      );
-    };
-    emptyTrashIfDue();
-    const trashTimer = setInterval(emptyTrashIfDue, 60 * 60 * 1000);
+    const emptyTrashIfDue = () =>
+      tasks.run('automatic emptying', async () => {
+        const { trashAutoEmpty, trashRetentionDays } = settingsRepo.getAll();
+        if (!trashAutoEmpty) return;
+        const result = await cbrConverter.emptyDeletedOlderThan(trashRetentionDays);
+        if (result) logRunResult('automatic emptying of .deletedBySkeudenn', result);
+      });
+    void emptyTrashIfDue();
+    const trashTimer = setInterval(() => void emptyTrashIfDue(), 60 * 60 * 1000);
     trashTimer.unref();
     app.on('will-quit', () => clearInterval(trashTimer));
 
@@ -430,20 +441,20 @@ async function runStartup(step: StepRunner, pickedFiles: PickedFiles): Promise<v
     // shows it (sidebar, Paramètres › Organisation) and may stop it; one still loading asks `library:resync-status`.
     // No window awaits its result: what the organization did (or offers to move) waits for the sidebar to take it.
     // It removes nothing (ADR 0039): the missing files are offered to the user below.
-    const { resyncOnStartup, checkMissingFilesOnStartup } = settingsRepo.getAll();
-    if (resyncOnStartup) {
-      void resynchronizer.run(broadcastScanProgress, { removeMissing: false }).then((result) => {
-        logRunResult('start-up resynchronization', result);
-        if (result.status === 'ok') startupOrganization.offer(result.organization);
-      });
-    }
-    // After the resynchronization above, which holds the lock from this point until its organization is done.
-    if (checkMissingFilesOnStartup) {
-      void missingFiles.check().catch((error: unknown) => {
-        console.error('Could not look for missing files:', error);
-        logDebug('warn', 'main', `could not look for missing files: ${describeError(error)}`);
-      });
-    }
+    await tasks.run('start-up resynchronization and check for missing files', () => {
+      const { resyncOnStartup, checkMissingFilesOnStartup } = settingsRepo.getAll();
+      if (resyncOnStartup) {
+        void tasks.run('start-up resynchronization', async () => {
+          const result = await resynchronizer.run(broadcastScanProgress, { removeMissing: false });
+          logRunResult('start-up resynchronization', result);
+          if (result.status === 'ok') startupOrganization.offer(result.organization);
+        });
+      }
+      // After the resynchronization above, which holds the lock from this point until its organization is done.
+      if (checkMissingFilesOnStartup) {
+        void tasks.run('check for missing files', () => missingFiles.check());
+      }
+    });
     // Books left unmeasured by an earlier session (or a database from before the measure existed).
     void imageScanner.kick();
   }

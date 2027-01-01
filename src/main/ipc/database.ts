@@ -22,6 +22,7 @@ import { describeError, logDebug } from '../logging/debug-log';
 import type { SettingsRepository } from '../db/settings-repository';
 import { openDialogFor } from './dialogs';
 import type { NotifyDataChange } from './data-changes';
+import { broadcast } from './broadcast';
 import { handle } from './handle';
 import { args, expectNullableString, idArg } from './validate';
 
@@ -36,7 +37,15 @@ export const DATABASE_CHANNELS = {
   createBackup: 'database:create-backup',
   restoreBackup: 'database:restore-backup',
   cancelRestore: 'database:cancel-restore',
+  isAvailable: 'database:is-available',
+  /** Main → renderer, when the database stops being reachable (false) or is reconnected (true). */
+  availability: 'database:availability',
 } as const;
+
+/** Tells every window that the database can't be reached (false) or was reconnected (true). */
+export function broadcastDatabaseAvailability(available: boolean): void {
+  broadcast(DATABASE_CHANNELS.availability, available);
+}
 
 /**
  * Changing the location only rewrites the pointer file: the database already open stays open, and
@@ -44,7 +53,14 @@ export const DATABASE_CHANNELS = {
  * pointing at a directory that already holds a `skeudenn.db` (a synced folder, another machine)
  * has to keep that database rather than overwrite it.
  */
-export function registerDatabaseIpc(makeBackup: MakeBackup, settings: SettingsRepository, notify: NotifyDataChange): void {
+export function registerDatabaseIpc(
+  makeBackup: MakeBackup,
+  settings: SettingsRepository,
+  notify: NotifyDataChange,
+  isAvailable: () => boolean,
+): void {
+  handle(DATABASE_CHANNELS.isAvailable, args(), (): boolean => isAvailable());
+
   handle(DATABASE_CHANNELS.getLocation, args(), (): DatabaseLocation => databaseLocation());
 
   handle(DATABASE_CHANNELS.chooseLocation, args(), async (event): Promise<DatabaseLocationResult> => {

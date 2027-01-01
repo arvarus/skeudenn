@@ -3,9 +3,9 @@
  * @module
  */
 import { randomUUID } from 'node:crypto';
-import type { DatabaseSync } from 'node:sqlite';
 
 import type { PersonName } from '../../shared/library';
+import type { Database } from './connection';
 
 /** A row of the `people` table. */
 export interface Person extends PersonName {
@@ -20,7 +20,7 @@ export interface Person extends PersonName {
  * name would be merged, which a personal library can live with.
  */
 export class PeopleRepository {
-  constructor(private readonly db: DatabaseSync) {}
+  constructor(private readonly db: Database) {}
 
   /** The person with this name, created if it doesn't exist yet. Names are trimmed first. */
   findOrCreate(name: PersonName): Person {

@@ -26,6 +26,7 @@ export default {
     timeout: 'The file could not be read: it took too long, so it was abandoned.',
   },
   database: {
+    unavailable: 'The library database couldn’t be read or written. Check that its drive or network share is available, then try again.',
     invalidFileName: 'The file name must end with .db, hold at most {{max}} characters and avoid the characters \\ / : * ? " < > | and the names reserved by Windows.',
     notWritable: 'Cannot write to {{directory}}.',
   },

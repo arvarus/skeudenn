@@ -27,6 +27,7 @@ const errors: Translation<typeof en> = {
     timeout: 'Fichier illisible : la lecture a pris trop de temps et a été abandonnée.',
   },
   database: {
+    unavailable: 'Impossible de lire ou d’écrire la base de la bibliothèque. Vérifiez que son disque ou son partage réseau est disponible, puis réessayez.',
     invalidFileName: 'Le nom du fichier doit se terminer par .db, faire au plus {{max}} caractères et éviter les caractères \\ / : * ? " < > | ainsi que les noms réservés par Windows.',
     notWritable: "Impossible d'écrire dans {{directory}}.",
   },

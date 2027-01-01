@@ -2,6 +2,7 @@ import { Outlet, createRootRoute } from '@tanstack/react-router';
 import { Fragment, useRef } from 'react';
 
 import { AchievementToasts } from '@/components/achievement-toasts';
+import { DatabaseBanner } from '@/components/layout/database-banner';
 import { ImageScanBar } from '@/components/layout/image-scan-bar';
 import { MissingFilesDialog } from '@/components/missing-files-dialog';
 import { Sidebar } from '@/components/layout/sidebar';
@@ -32,6 +33,7 @@ function RootLayout() {
 
   return (
     <div className="flex h-full flex-col">
+      <DatabaseBanner />
       <div className="flex min-h-0 flex-1">
         <Sidebar />
         <main ref={mainRef} className="flex-1 overflow-auto">

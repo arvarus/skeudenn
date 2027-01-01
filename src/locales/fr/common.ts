@@ -3,6 +3,8 @@ import type { Translation } from '../types';
 
 const common: Translation<typeof en> = {
   appName: 'Skeudenn',
+  databaseUnavailable:
+    'La base de la bibliothèque est inaccessible : rien ne peut être enregistré pour le moment. Vérifiez que son disque ou son partage réseau est disponible ; Skeudenn se reconnecte tout seul.',
   cancel: 'Annuler',
   close: 'Fermer',
   open: 'Ouvrir',

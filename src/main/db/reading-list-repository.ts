@@ -3,7 +3,6 @@
  * @module
  */
 import { randomUUID } from 'node:crypto';
-import type { DatabaseSync } from 'node:sqlite';
 
 import { t } from '../../shared/i18n';
 import {
@@ -15,6 +14,7 @@ import {
 } from '../../shared/reading-list';
 import { DEFAULT_USER_ID } from '../../shared/users';
 import { withTransaction } from './transaction';
+import type { Database } from './connection';
 
 /** Whether `ids` holds exactly the members of `current`: same size, no duplicate, nothing foreign. */
 function isSameSet(ids: string[], current: Set<string>): boolean {
@@ -37,7 +37,7 @@ const notFound = (): ReadingListResult => ({ status: 'error', message: t('errors
 export class ReadingListRepository {
   /** `userId` says whose lists these are (the active user, in the app): each user has their own. */
   constructor(
-    private readonly db: DatabaseSync,
+    private readonly db: Database,
     private readonly userId: () => string = () => DEFAULT_USER_ID,
   ) {}
 

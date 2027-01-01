@@ -2,7 +2,7 @@
  * Transaction helper shared by the repositories and the JSON import.
  * @module
  */
-import type { DatabaseSync } from 'node:sqlite';
+import type { Database } from './connection';
 
 /**
  * Runs `fn` in a transaction: committed when it returns, rolled back (and the error rethrown)
@@ -12,7 +12,7 @@ import type { DatabaseSync } from 'node:sqlite';
  * Calls nest: inside a transaction already open on `db` (the import wrapping the repositories'
  * own transactions), `fn` simply joins it, and only the outermost call commits or rolls back.
  */
-export function withTransaction<T>(db: DatabaseSync, fn: () => T): T {
+export function withTransaction<T>(db: Database, fn: () => T): T {
   if (db.isTransaction) {
     return fn();
   }

@@ -12,6 +12,7 @@ import { mkdirSync } from 'node:fs';
 
 import type { DatabaseLocation } from '../../shared/data';
 import { applyPendingRestore } from './backup-service';
+import { ReconnectingDatabase } from './connection';
 import { resolveDatabaseLocation } from './db-location';
 import { configureConnection, migrate } from './schema';
 
@@ -20,8 +21,11 @@ export function databaseLocation(): DatabaseLocation {
   return resolveDatabaseLocation(app.getPath('userData'));
 }
 
-/** Opens the database at its configured location (creating the directory and file if needed) and migrates its schema. */
-export function openDatabase(): DatabaseSync {
+/**
+ * Opens the database at its configured location (creating the directory and file if needed) and migrates its schema.
+ * The connection returned reconnects to that same file after an I/O error, without ever creating it again.
+ */
+export function openDatabase(): ReconnectingDatabase {
   const { directory, filePath } = databaseLocation();
   mkdirSync(directory, { recursive: true });
   // A restoration asked for before the last quit replaces the file now, while nothing has it open.
@@ -29,5 +33,5 @@ export function openDatabase(): DatabaseSync {
   const db = new DatabaseSync(filePath);
   configureConnection(db);
   migrate(db);
-  return db;
+  return new ReconnectingDatabase(db);
 }
