@@ -112,6 +112,10 @@ function readAvif(bytes: Uint8Array, view: DataView): ImageSize | null {
   return largest;
 }
 
+function isAvif(bytes: Uint8Array): boolean {
+  return bytes.length >= 12 && ascii(bytes, 4, 4) === 'ftyp' && ['avif', 'avis'].includes(ascii(bytes, 8, 4));
+}
+
 /** Dimensions declared by a PNG, JPEG, GIF, WebP, BMP or AVIF header, or null for any other (or truncated) data. */
 export function readImageSize(bytes: Uint8Array): ImageSize | null {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -131,10 +135,23 @@ export function readImageSize(bytes: Uint8Array): ImageSize | null {
   if (bytes[0] === 0x42 && bytes[1] === 0x4d) {
     return readBmp(bytes, view);
   }
-  if (bytes.length >= 12 && ascii(bytes, 4, 4) === 'ftyp' && ['avif', 'avis'].includes(ascii(bytes, 8, 4))) {
+  if (isAvif(bytes)) {
     return readAvif(bytes, view);
   }
   return null;
+}
+
+/**
+ * `readImageSize()` of a file of which only the beginning is held: undefined when more of it is needed
+ * to give the answer the whole file would. `complete` says `bytes` is the whole file.
+ */
+export function readImageSizeFromPrefix(bytes: Uint8Array, complete: boolean): ImageSize | null | undefined {
+  const size = readImageSize(bytes);
+  // An AVIF holds several `ispe` boxes and the largest counts: one found early may be a thumbnail's.
+  if (!complete && (size === null || (isAvif(bytes) && bytes.length < AVIF_SCAN_BYTES))) {
+    return undefined;
+  }
+  return size;
 }
 
 /**
@@ -142,7 +159,11 @@ export function readImageSize(bytes: Uint8Array): ImageSize | null {
  * whose header isn't read here passes: only an image known to be too large is refused.
  */
 export function assertImageWithinLimit(data: Uint8Array, name: string): void {
-  const size = readImageSize(data);
+  assertSizeWithinLimit(readImageSize(data), name);
+}
+
+/** `assertImageWithinLimit()` for a size already read from the header. */
+export function assertSizeWithinLimit(size: ImageSize | null, name: string): void {
   if (size && size.width * size.height > MAX_IMAGE_PIXELS) {
     throw new Error(t('errors:archive.imageTooLarge', { entry: name, width: size.width, height: size.height }));
   }

@@ -20,9 +20,9 @@ export function averageSize(sizes: readonly ImageSize[]): ImageSize | null {
 /**
  * Averages the dimensions of every page of `archive`, one page at a time. A page whose size can't
  * be told (a format whose header isn't read, an unreadable or oversized entry) is left out of the
- * average; null when no page could be measured.
+ * average; null when no page could be measured. `onPage` is called after each page, measured or not.
  */
-export async function measureArchive(archive: ComicArchive): Promise<ImageSize | null> {
+export async function measureArchive(archive: ComicArchive, onPage?: () => void): Promise<ImageSize | null> {
   const sizes: ImageSize[] = [];
   for (let index = 0; index < archive.pages.length; index++) {
     try {
@@ -35,6 +35,7 @@ export async function measureArchive(archive: ComicArchive): Promise<ImageSize |
     } catch {
       // This page only goes unmeasured.
     }
+    onPage?.();
   }
   return averageSize(sizes);
 }

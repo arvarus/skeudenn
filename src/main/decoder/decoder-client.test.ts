@@ -2,7 +2,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { applyLanguage } from '../../shared/i18n';
 import { DecoderClient, type DecoderChannel } from './decoder-client';
-import type { DecoderInbound, DecoderResponse } from './protocol';
+import type { DecoderInbound, DecoderOutbound } from './protocol';
 
 // The user-facing messages are checked in French; English is the interface's default.
 beforeAll(() => applyLanguage('fr'));
@@ -11,16 +11,16 @@ beforeAll(() => applyLanguage('fr'));
 class FakeChannel implements DecoderChannel {
   readonly received: DecoderInbound[] = [];
   killed = false;
-  private respond: (response: DecoderResponse) => void = () => undefined;
+  private respond: (response: DecoderOutbound) => void = () => undefined;
   private exit: () => void = () => undefined;
 
-  constructor(private readonly reply: (message: DecoderInbound, send: (r: DecoderResponse) => void) => void) {}
+  constructor(private readonly reply: (message: DecoderInbound, send: (r: DecoderOutbound) => void) => void) {}
 
   post(message: DecoderInbound): void {
     this.received.push(message);
     this.reply(message, (response) => this.respond(response));
   }
-  onResponse(listener: (response: DecoderResponse) => void): void {
+  onResponse(listener: (response: DecoderOutbound) => void): void {
     this.respond = listener;
   }
   onExit(listener: () => void): void {
@@ -34,7 +34,7 @@ class FakeChannel implements DecoderChannel {
   }
 }
 
-const echo = (message: DecoderInbound, send: (r: DecoderResponse) => void): void => {
+const echo = (message: DecoderInbound, send: (r: DecoderOutbound) => void): void => {
   if (message.type === 'request') {
     send({ type: 'response', id: message.id, ok: true, result: { path: message.args[0] } });
   }
@@ -175,6 +175,42 @@ describe('DecoderClient', () => {
       expect(channels[0].killed).toBe(true);
       await expect(client.open('/fine.cbz')).resolves.toEqual({ path: '/fine.cbz' });
       expect(channels).toHaveLength(2);
+    });
+
+    it('lets a measure run past the limit as long as it reports progress, then abandons it once silent', async () => {
+      vi.useFakeTimers();
+      let progress = (): void => undefined;
+      const channel = new FakeChannel((message, send) => {
+        if (message.type === 'request') progress = () => send({ type: 'progress', id: message.id });
+      });
+      const client = new DecoderClient(() => channel, '/cache', 1000);
+
+      const measure = client.measure('/slow.cbz');
+      const result = expect(measure).rejects.toThrow('trop de temps');
+      for (let page = 0; page < 10; page++) {
+        await vi.advanceTimersByTimeAsync(900);
+        progress();
+      }
+      expect(channel.killed).toBe(false);
+      await vi.advanceTimersByTimeAsync(999);
+      expect(channel.killed).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+
+      await result;
+      expect(channel.killed).toBe(true);
+    });
+
+    it('answers a measure that reported progress, and leaves no timer behind', async () => {
+      vi.useFakeTimers();
+      const channel = new FakeChannel((message, send) => {
+        if (message.type !== 'request') return;
+        send({ type: 'progress', id: message.id });
+        send({ type: 'response', id: message.id, ok: true, result: { width: 1, height: 2 } });
+      });
+      const client = new DecoderClient(() => channel, '/cache', 1000);
+
+      await expect(client.measure('/a.cbz')).resolves.toEqual({ width: 1, height: 2 });
+      expect(vi.getTimerCount()).toBe(0);
     });
 
     it('does not time out the calls that are not about opening a file', async () => {

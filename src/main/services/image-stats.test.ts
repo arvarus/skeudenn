@@ -58,6 +58,12 @@ describe('measureArchive', () => {
     expect(await measureArchive(archive)).toEqual({ width: 800, height: 1200 });
   });
 
+  it('reports each page, measured or not', async () => {
+    let pages = 0;
+    await measureArchive(archiveOf([png(800, 1200), new Error('corrupt')]), () => pages++);
+    expect(pages).toBe(2);
+  });
+
   it('is null when no page can be measured', async () => {
     expect(await measureArchive(archiveOf([new Error('corrupt')]))).toBeNull();
   });

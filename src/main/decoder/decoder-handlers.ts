@@ -11,9 +11,14 @@ import { measureArchive } from '../services/image-stats';
 import { ThumbnailCache } from '../services/thumbnail-cache';
 import type { DecoderMethod, DecoderMethods } from './protocol';
 
-/** One implementation per `DecoderMethods` call, each resolving to what the call returns. */
+/**
+ * One implementation per `DecoderMethods` call, each resolving to what the call returns. `measure` also
+ * takes what to call as it advances.
+ */
 export type DecoderHandlers = {
-  [M in DecoderMethod]: (...args: Parameters<DecoderMethods[M]>) => Promise<ReturnType<DecoderMethods[M]>>;
+  [M in Exclude<DecoderMethod, 'measure'>]: (...args: Parameters<DecoderMethods[M]>) => Promise<ReturnType<DecoderMethods[M]>>;
+} & {
+  measure: (filePath: string, onProgress?: () => void) => Promise<ReturnType<DecoderMethods['measure']>>;
 };
 
 /** Builds the handlers around one `ComicService` (the open archives) and one `ThumbnailCache`. */
@@ -41,10 +46,11 @@ export function createDecoderHandlers(
         await archive.close();
       }
     },
-    async measure(filePath) {
+    async measure(filePath, onProgress) {
       const archive = await openArchive(filePath);
       try {
-        return await measureArchive(archive);
+        onProgress?.();
+        return await measureArchive(archive, onProgress);
       } finally {
         await archive.close();
       }

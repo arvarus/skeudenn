@@ -21,8 +21,8 @@ export interface ComicArchive {
   readPage(index: number): Promise<ComicPage>;
   /**
    * Size in pixels of page `index`, when the archive can tell without reading the whole page
-   * (a PDF knows it from the page's box). Absent for the formats whose pages are image files:
-   * the measure then reads their headers.
+   * (a PDF knows it from the page's box, a CBZ from the beginning of the image's entry). Absent
+   * for a CBR: the measure then reads the page and its header.
    */
   pageSize?(index: number): Promise<ImageSize | null>;
   /** Releases the underlying resources; the archive must not be used afterwards. */
