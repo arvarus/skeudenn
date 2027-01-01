@@ -1,6 +1,6 @@
 /**
  * Resynchronizes the library with the folders it was built from: new comics are added, comics whose
- * file is gone are removed.
+ * file is gone are removed (unless asked not to, see `removeMissing`).
  * @module
  */
 import { stat } from 'node:fs/promises';
@@ -82,6 +82,9 @@ async function isMissing(filePath: string): Promise<boolean> {
  * user's setting, read by the caller when the run starts) says whether the walks skip the folders starting with a
  * dot; it never makes an entry go: one is removed only when its file is gone, so turning the option back on keeps
  * the books already registered from a hidden folder.
+ *
+ * With `removeMissing` false (the run started at launch, ADR 0039) nothing is removed, neither inside the
+ * folders nor outside (no `missing` step), and the books whose file is missing get neither `.nfo` nor cover.
  */
 export async function resyncLibrary(
   repo: LibraryRepository,
@@ -92,6 +95,7 @@ export async function resyncLibrary(
   writeNfos = true,
   signal?: AbortSignal,
   ignoreHiddenFolders = true,
+  removeMissing = true,
 ): Promise<ResyncSummary> {
   const summary: ResyncSummary = {
     added: 0,
@@ -107,7 +111,7 @@ export async function resyncLibrary(
   };
   const stopped = () => signal?.aborted === true;
 
-  const stepCount = folders.length + (writeNfos ? 1 : 0) + 2;
+  const stepCount = folders.length + (writeNfos ? 1 : 0) + (removeMissing ? 2 : 1);
   let step: ResyncStep = { index: 0, count: stepCount, name: 'scan', folder: '' };
   // Each folder's scan reports its own `done`; the caller only wants the one after the last.
   const report = (progress: ScanProgress) => {
@@ -119,6 +123,8 @@ export async function resyncLibrary(
     report({ phase: name === 'scan' ? 'scanning' : 'importing', processed: 0, total, currentFile: folder });
   };
 
+  /** The files the walks saw. */
+  const walked = new Set<string>();
   for (const folder of folders) {
     if (stopped()) break;
     startStep('scan', 0, folder);
@@ -135,6 +141,8 @@ export async function resyncLibrary(
     if (stopped()) break;
 
     const found = new Set(await collectComicFiles(folder, ignoreHiddenFolders));
+    for (const filePath of found) walked.add(filePath);
+    if (!removeMissing) continue;
     for (const entry of repo.list()) {
       if (stopped()) break;
       if (found.has(entry.path) || !isInside(folder, entry.path)) continue;
@@ -147,7 +155,15 @@ export async function resyncLibrary(
   }
 
   // Comics inside the walked folders get the `.nfo` they lack; an existing one only gets the archive's facts.
-  const inFolders = stopped() ? [] : repo.list().filter((entry) => folders.some((folder) => isInside(folder, entry.path)));
+  let inFolders = stopped() ? [] : repo.list().filter((entry) => folders.some((folder) => isInside(folder, entry.path)));
+  if (!removeMissing) {
+    // The missing ones are still there: nothing is written beside a comic that isn't, nor is it opened.
+    const present = [];
+    for (const entry of inFolders) {
+      if (walked.has(entry.path) || (await stat(entry.path).then(() => true, () => false))) present.push(entry);
+    }
+    inFolders = present;
+  }
   if (writeNfos && !stopped()) {
     startStep('nfo', inFolders.length);
     for (const [index, entry] of inFolders.entries()) {
@@ -169,7 +185,7 @@ export async function resyncLibrary(
     }
   }
 
-  if (!stopped()) {
+  if (removeMissing && !stopped()) {
     // Still in its stored form: its library folder has no path on this machine (not relinked yet), so its
     // file can't be looked for here, and its absence says nothing.
     const outside = repo

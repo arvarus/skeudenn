@@ -30,6 +30,7 @@ import { normalizeFolders } from '../services/folder-selection';
 import { addFolderToLibrary } from '../services/library-add-folder';
 import type { LibraryCleaner } from '../services/library-cleanup';
 import { registerComicFile } from '../services/library-scanner';
+import type { MissingFilesCheck } from '../services/missing-files';
 import type { LibraryRemover } from '../services/library-removal';
 import { NOTHING_ORGANIZED, type LibraryOrganizer, type Resynchronizer } from '../services/library-organization';
 import type { StartupOrganization } from './startup-organization';
@@ -76,6 +77,10 @@ export const LIBRARY_CHANNELS = {
   takeStartupOrganization: 'library:take-startup-organization',
   /** Main → renderer: what the organization did after the start-up resynchronization is waiting (see `takeStartupOrganization`). */
   startupOrganization: 'library:startup-organization',
+  takeMissingFiles: 'library:take-missing-files',
+  removeMissingFiles: 'library:remove-missing-files',
+  /** Main → renderer: the books whose file is missing are waiting (see `takeMissingFiles`). */
+  missingFiles: 'library:missing-files',
   updateProgress: 'library:update-progress',
   updateRating: 'library:update-rating',
   updateTags: 'library:update-tags',
@@ -124,6 +129,11 @@ export function announceStartupOrganization(): void {
   broadcast(LIBRARY_CHANNELS.startupOrganization);
 }
 
+/** Tells every window that the check at start-up found missing files; without payload, so a window takes them once. */
+export function announceMissingFiles(): void {
+  broadcast(LIBRARY_CHANNELS.missingFiles);
+}
+
 /** What {@link registerLibraryIpc} works with, built once in `main.ts`. */
 export interface LibraryIpcDependencies {
   /** The library, as the active user sees it. */
@@ -158,6 +168,8 @@ export interface LibraryIpcDependencies {
   activeUser: () => string;
   /** What the organization did after the start-up resynchronization, until a window takes it. */
   startupOrganization: StartupOrganization;
+  /** The check for missing files and the removal of what it found. */
+  missingFiles: MissingFilesCheck;
 }
 
 /**
@@ -189,6 +201,7 @@ export function registerLibraryIpc({
   remover,
   activeUser,
   startupOrganization,
+  missingFiles,
 }: LibraryIpcDependencies): void {
   /** The folders of a dialog waiting for its confirmation (`pickFolders`, then `addFolders`). */
   const pickedFolders = new PickedFolders();
@@ -415,6 +428,14 @@ export function registerLibraryIpc({
   handle(LIBRARY_CHANNELS.cancelResync, args(), () => resynchronizer.cancel());
   handle(LIBRARY_CHANNELS.resyncStatus, args(), () => resynchronizer.progress());
   handle(LIBRARY_CHANNELS.takeStartupOrganization, args(), () => startupOrganization.take());
+
+  handle(LIBRARY_CHANNELS.takeMissingFiles, args(), () => missingFiles.take());
+  // Only books of the check named by the token can be removed, and each is looked at again first.
+  handle(
+    LIBRARY_CHANNELS.removeMissingFiles,
+    args(tokenArg, (ids) => expectIdArray(ids, 'ids')),
+    (_event, token, ids) => missingFiles.remove(token, ids),
+  );
 
   // Through the remover, under the shared lock like a removal of several books.
   handle(LIBRARY_CHANNELS.remove, args(idArg, booleanArg), (_event, id, deleteFile) => remover.removeOne(id, deleteFile));

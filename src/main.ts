@@ -35,6 +35,7 @@ import { registerDebugIpc } from './main/ipc/debug';
 import { registerDatabaseIpc, runBackup } from './main/ipc/database';
 import { registerDataIpc } from './main/ipc/data';
 import {
+  announceMissingFiles,
   announceStartupOrganization,
   broadcastImageScanProgress,
   broadcastScanProgress,
@@ -64,6 +65,7 @@ import { createFolderCleaner } from './main/services/folder-cleanup';
 import { createLibraryCleaner } from './main/services/library-cleanup';
 import { createLibraryOrganizer, createResynchronizer } from './main/services/library-organization';
 import { createLibraryRemover } from './main/services/library-removal';
+import { createMissingFilesCheck } from './main/services/missing-files';
 
 // Handle creating/removing shortcuts on Windows when installing/uninstalling.
 if (started) {
@@ -326,6 +328,13 @@ async function runStartup(step: StepRunner, pickedFiles: PickedFiles): Promise<v
   );
   const cbrConverter = createCbrConverter(libraryRepo, settingsRepo, decoder, broadcastDataChange, organizer.lock);
   const startupOrganization = new StartupOrganization(announceStartupOrganization);
+  const missingFiles = createMissingFilesCheck({
+    repo: libraryRepo,
+    decoder,
+    notify: broadcastDataChange,
+    lock: organizer.lock,
+    announce: announceMissingFiles,
+  });
   registerLibraryIpc({
     repo: libraryRepo,
     folders: folderRepo,
@@ -346,6 +355,7 @@ async function runStartup(step: StepRunner, pickedFiles: PickedFiles): Promise<v
     }),
     activeUser,
     startupOrganization,
+    missingFiles,
   });
   registerReadingListIpc(readingListRepo, broadcastDataChange);
   registerStatsIpc(statsRepo);
@@ -372,6 +382,7 @@ async function runStartup(step: StepRunner, pickedFiles: PickedFiles): Promise<v
   registerAchievementsIpc(achievementRepo, broadcastDataChange);
 
   app.on('will-quit', () => {
+    missingFiles.dispose();
     decoder.dispose();
     db.close();
   });
@@ -418,11 +429,17 @@ async function runStartup(step: StepRunner, pickedFiles: PickedFiles): Promise<v
     // In the background: the library is usable meanwhile, and its views update as the walk goes. Every window
     // shows it (sidebar, Paramètres › Organisation) and may stop it; one still loading asks `library:resync-status`.
     // No window awaits its result: what the organization did (or offers to move) waits for the sidebar to take it.
-    if (settingsRepo.getAll().resyncOnStartup) {
-      void resynchronizer.run(broadcastScanProgress).then((result) => {
+    // It removes nothing (ADR 0039): the missing files are offered to the user below.
+    const { resyncOnStartup, checkMissingFilesOnStartup } = settingsRepo.getAll();
+    if (resyncOnStartup) {
+      void resynchronizer.run(broadcastScanProgress, { removeMissing: false }).then((result) => {
         logRunResult('start-up resynchronization', result);
         if (result.status === 'ok') startupOrganization.offer(result.organization);
       });
+    }
+    // After the resynchronization above, which holds the lock from this point until its organization is done.
+    if (checkMissingFilesOnStartup) {
+      void missingFiles.check().catch((error: unknown) => console.error('Could not look for missing files:', error));
     }
     // Books left unmeasured by an earlier session (or a database from before the measure existed).
     void imageScanner.kick();
