@@ -2,6 +2,22 @@
 
 All notable changes to this project are documented here. This file is maintained by [release-please](https://github.com/googleapis/release-please) from the [Conventional Commits](https://www.conventionalcommits.org/) merged into `master`: don't edit released entries by hand. New versions are inserted above the previous ones.
 
+## [1.1.0](https://github.com/arvarus/skeudenn/compare/v1.0.2...v1.1.0) (2027-01-01)
+
+
+### Features
+
+* **library:** add a setting to ignore folders starting with a dot when scanning ([#360](https://github.com/arvarus/skeudenn/issues/360)) ([aebaa9a](https://github.com/arvarus/skeudenn/commit/aebaa9ab9c202d0bf3924516942defc2c1d331b3))
+* **library:** detect missing files at startup and offer to remove them ([#365](https://github.com/arvarus/skeudenn/issues/365)) ([56fb773](https://github.com/arvarus/skeudenn/commit/56fb7735d74fbbdd33866240cdb116432970c6f1))
+* **library:** let the long actions of Paramètres › Organisation run in the background ([#362](https://github.com/arvarus/skeudenn/issues/362)) ([d58cace](https://github.com/arvarus/skeudenn/commit/d58cace6ea07d87b0adc9cc3910d6829cb2bbc68))
+* **library:** store archive facts in the .nfo to speed up rescanning a folder ([#364](https://github.com/arvarus/skeudenn/issues/364)) ([651c2b5](https://github.com/arvarus/skeudenn/commit/651c2b5a2de44e88000f6d29ae6eb841ca915cfd))
+* **settings:** add an opt-in debug mode that writes log files ([#366](https://github.com/arvarus/skeudenn/issues/366)) ([f5085e7](https://github.com/arvarus/skeudenn/commit/f5085e729240abb91a54346e379b5e11bda19aef))
+
+
+### Bug Fixes
+
+* **startup:** paint the window before opening a large database ([#363](https://github.com/arvarus/skeudenn/issues/363)) ([6b6c9f8](https://github.com/arvarus/skeudenn/commit/6b6c9f80c924f99a04e7f5637dbf4b3cbf1877bf))
+
 ## [1.0.2](https://github.com/arvarus/skeudenn/compare/v1.0.1...v1.0.2) (2026-12-20)
 
 
