@@ -45,6 +45,7 @@ export interface DecoderMethods {
   /**
    * Opens a file just long enough to average its pages' dimensions (read from the image headers;
    * a PDF's from its page boxes). Pages that can't be read are left out of the average; null when none could be.
+   * Sends a `DecoderProgress` once the file is open and after each page.
    */
   measure(filePath: string): PageSizeAverage | null;
   /**
@@ -102,6 +103,12 @@ export type DecoderControl =
 
 /** What the main process sends: a call or a control message. */
 export type DecoderInbound = DecoderRequest | DecoderControl;
+
+/** A call that is still advancing (sent by `measure`): it restarts the call's inactivity limit. */
+export type DecoderProgress = { type: 'progress'; id: number };
+
+/** What the decoder process sends: a call's progress or its answer. */
+export type DecoderOutbound = DecoderResponse | DecoderProgress;
 
 /** The answer to a `DecoderRequest`; a failure carries the (already translated) message. */
 export type DecoderResponse =

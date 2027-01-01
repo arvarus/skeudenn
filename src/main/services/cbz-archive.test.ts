@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -6,6 +7,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { applyLanguage } from '../../shared/i18n';
 import { CbzArchive } from './cbz-archive';
+import { measureArchive } from './image-stats';
 
 // The user-facing messages are checked in French; English is the interface's default.
 beforeAll(() => applyLanguage('fr'));
@@ -152,6 +154,63 @@ describe('CbzArchive', () => {
     await archive.close();
     const pages = await Promise.all(reads);
     expect(pages.map((p) => p.data.length)).toEqual([200_000, 200_000]);
+  });
+
+  describe('pageSize', () => {
+    /** A JPEG of `width` × 1800 whose header is `segments` large APP2 segments into the file. */
+    function jpeg(width: number, segments: number): Buffer {
+      const app = Buffer.concat([Buffer.from([0xff, 0xe2, 0xff, 0xff]), randomBytes(0xfffd)]);
+      const frame = Buffer.from([0xff, 0xc0, 0, 17, 8, 0x07, 0x08, 0, 0, 3, 0, 0]);
+      frame.writeUInt16BE(width, 7);
+      return Buffer.concat([Buffer.from([0xff, 0xd8]), ...Array<Buffer>(segments).fill(app), frame, randomBytes(500_000)]);
+    }
+
+    async function jpegBook(): Promise<CbzArchive> {
+      const book = join(dir, 'jpeg.cbz');
+      await writeFile(book, buildZip({ '001.jpg': jpeg(1000, 0), '002.jpg': jpeg(1200, 8), '003.jpg': jpeg(1400, 3) }));
+      return CbzArchive.open(book);
+    }
+
+    it('gives the sizes, and the same average as reading the whole pages', async () => {
+      const archive = await jpegBook();
+      expect(await archive.pageSize(1)).toEqual({ width: 1200, height: 1800 });
+      const whole = {
+        path: archive.path,
+        pages: archive.pages,
+        fileCount: archive.fileCount,
+        readPage: (index: number) => archive.readPage(index),
+        close: () => archive.close(),
+      };
+      expect(await measureArchive(archive)).toEqual(await measureArchive(whole));
+      expect(await measureArchive(archive)).toEqual({ width: 1200, height: 1800 });
+      await archive.close();
+    });
+
+    it('lets measures in flight finish when closed right after they started', async () => {
+      const archive = await jpegBook();
+      const sizes = [archive.pageSize(0), archive.pageSize(1), archive.pageSize(2)];
+      await archive.close();
+      expect((await Promise.all(sizes)).map((size) => size?.width)).toEqual([1000, 1200, 1400]);
+      await expect(archive.pageSize(0)).rejects.toThrow('Archive fermée');
+    });
+
+    it('refuses an image too large, and a page declared above the ceiling', async () => {
+      const header = Buffer.alloc(33);
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(header);
+      header.write('IHDR', 12, 'ascii');
+      header.writeUInt32BE(30_000, 16);
+      header.writeUInt32BE(30_000, 20);
+      const zip = buildZip({ '001.png': header, '002.png': header });
+      // The second entry's declared uncompressed size forged at 300 MB.
+      const signature = Buffer.from([0x50, 0x4b, 0x01, 0x02]);
+      zip.writeUInt32LE(300 * 1024 * 1024, zip.indexOf(signature, zip.indexOf(signature) + 1) + 24);
+      const book = join(dir, 'huge.cbz');
+      await writeFile(book, zip);
+      const archive = await CbzArchive.open(book);
+      await expect(archive.pageSize(0)).rejects.toThrow('Image trop grande');
+      await expect(archive.pageSize(1)).rejects.toThrow('trop volumineuse');
+      await archive.close();
+    });
   });
 
   it('rejects reads started after close', async () => {

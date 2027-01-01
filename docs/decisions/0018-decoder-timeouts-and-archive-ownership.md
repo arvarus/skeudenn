@@ -2,6 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-10-13
+- **Amended by:** [0041](./0041-measure-page-sizes-from-entry-heads.md) (the limit on `measure` is an inactivity limit)
 
 ## Context
 

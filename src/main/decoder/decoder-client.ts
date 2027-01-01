@@ -14,17 +14,17 @@ import type {
   DecoderInbound,
   DecoderMethod,
   DecoderMethods,
+  DecoderOutbound,
   DecoderRequest,
   PageSizeAverage,
-  DecoderResponse,
 } from './protocol';
 
 /** A running decoder process, as the client sees it: Electron's `utilityProcess` in the app, a fake in tests. */
 export interface DecoderChannel {
   /** Sends a message to the process. */
   post(message: DecoderInbound): void;
-  /** Registers the receiver of the process's answers (once, right after spawning). */
-  onResponse(listener: (message: DecoderResponse) => void): void;
+  /** Registers the receiver of the process's answers and progress (once, right after spawning). */
+  onResponse(listener: (message: DecoderOutbound) => void): void;
   /** Registers what runs when the process is gone, crashed or killed (once, right after spawning). */
   onExit(listener: (code?: number) => void): void;
   /** Stops the process. */
@@ -39,7 +39,10 @@ interface Pending {
   call: string;
 }
 
-/** How long the calls that open a file may take before the decoder process is abandoned (ADR 0018). */
+/**
+ * How long the calls that open a file may go without an answer before the decoder process is abandoned
+ * (ADR 0018). `measure` reports progress, which starts the delay again (ADR 0041).
+ */
 const OPEN_TIMEOUT_MS = 60_000;
 
 /** The calls bounded by a timeout: the ones that parse a whole file on untrusted input. */
@@ -56,9 +59,10 @@ const PATH_METHODS: ReadonlySet<DecoderMethod> = new Set<DecoderMethod>([
  * be decoded" error, and the next call starts a fresh process: the app, the database and the
  * window are untouched. Archives opened in the dead process are gone with it.
  *
- * A call that opens a file (`open`, `inspect`, `measure`) that is still unanswered after `timeoutMs`
- * counts as a hang (a file that makes a decoder loop): the process is killed like after a crash,
- * the call rejects with a "took too long" error, the others with the crash error.
+ * A call that opens a file (`open`, `inspect`, `listJunk`) that is still unanswered after `timeoutMs`,
+ * or a `measure` that has reported no progress for as long, counts as a hang (a file that makes a
+ * decoder loop): the process is killed like after a crash, the call rejects with a "took too long"
+ * error, the others with the crash error.
  */
 export class DecoderClient {
   private channel: DecoderChannel | undefined;
@@ -196,15 +200,22 @@ export class DecoderClient {
     }
     const channel = this.spawn();
     this.channel = channel;
-    channel.onResponse((response) => this.settle(response));
+    channel.onResponse((response) => this.settle(channel, response));
     channel.onExit((code) => this.handleExit(channel, code));
     channel.post({ type: 'init', thumbnailsDirectory: this.thumbnailsDirectory, language: this.language, sidecarCovers: this.sidecarCovers });
     return channel;
   }
 
-  private settle(response: DecoderResponse): void {
+  private settle(channel: DecoderChannel, response: DecoderOutbound): void {
     const pending = this.pending.get(response.id);
     if (!pending) {
+      return;
+    }
+    if (response.type === 'progress') {
+      if (pending.timer) {
+        clearTimeout(pending.timer);
+        pending.timer = setTimeout(() => this.abandon(channel, response.id), this.timeoutMs);
+      }
       return;
     }
     this.pending.delete(response.id);

@@ -9,17 +9,19 @@ import type { MessagePortMain } from 'electron';
 import { applyLanguage } from '../../shared/i18n';
 import { errorText } from '../../shared/errors';
 import { createDecoderHandlers, type DecoderHandlers } from './decoder-handlers';
-import type { DecoderInbound, DecoderRequest, DecoderResponse } from './protocol';
+import type { DecoderInbound, DecoderProgress, DecoderRequest, DecoderResponse } from './protocol';
 
 let handlers: (DecoderHandlers & { setSidecarCovers(enabled: boolean): void }) | undefined;
 
-async function run(request: DecoderRequest): Promise<DecoderResponse> {
+async function run(request: DecoderRequest, onProgress: () => void): Promise<DecoderResponse> {
   try {
     if (!handlers) {
       throw new Error('Decoder not initialised');
     }
     const handler = handlers[request.method] as (...args: unknown[]) => Promise<unknown>;
-    return { type: 'response', id: request.id, ok: true, result: await handler(...request.args) };
+    // Only `measure` reports progress: the other handlers' optional arguments must stay unfilled.
+    const result = await (request.method === 'measure' ? handlers.measure(request.args[0], onProgress) : handler(...request.args));
+    return { type: 'response', id: request.id, ok: true, result };
   } catch (error) {
     return {
       type: 'response',
@@ -41,7 +43,8 @@ function serve(port: MessagePortMain): void {
     } else if (message.type === 'sidecarCovers') {
       handlers?.setSidecarCovers(message.enabled);
     } else {
-      void run(message).then((response) => port.postMessage(response));
+      const progress: DecoderProgress = { type: 'progress', id: message.id };
+      void run(message, () => port.postMessage(progress)).then((response) => port.postMessage(response));
     }
   });
   port.start();

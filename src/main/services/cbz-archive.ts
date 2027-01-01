@@ -3,13 +3,15 @@
  * @module
  */
 import StreamZip from 'node-stream-zip';
+import { open, type FileHandle } from 'node:fs/promises';
 import type { Readable } from 'node:stream';
 
 import type { ComicPage } from '../../shared/comic';
 import { t } from '../../shared/i18n';
 import { boundedStream } from './bounded-stream';
-import { checkedPage } from './image-size';
+import { assertSizeWithinLimit, checkedPage, readImageSizeFromPrefix, type ImageSize } from './image-size';
 import { imageMimeType, isPageEntry, MAX_ENTRY_SIZE, sortPages, type ComicArchive } from './comic-archive';
+import { examineEntryHead } from './zip-entry-head';
 
 /**
  * Opens a ZIP for reading. Entry names are only ever used as keys into the archive, never as
@@ -29,12 +31,14 @@ export class CbzArchive implements ComicArchive {
   // these to settle first, and `readPage()` refuses to start once closing has begun.
   private readonly pendingReads = new Set<Promise<unknown>>();
   private closing = false;
+  // The file handle of `pageSize()`, opened on its first call.
+  private handle: Promise<FileHandle> | undefined;
 
   private constructor(
     readonly path: string,
     readonly pages: readonly string[],
     readonly fileCount: number,
-    private readonly sizes: ReadonlyMap<string, number>,
+    private readonly entries: ReadonlyMap<string, StreamZip.ZipEntry>,
     private readonly zip: StreamZip.StreamZipAsync,
   ) {}
 
@@ -48,8 +52,8 @@ export class CbzArchive implements ComicArchive {
       if (pages.length === 0) {
         throw new Error(t('errors:archive.noImages', { path: filePath }));
       }
-      const sizes = new Map(files.map((entry) => [entry.name, entry.size]));
-      return new CbzArchive(filePath, pages, files.length, sizes, zip);
+      const byName = new Map(files.map((entry) => [entry.name, entry]));
+      return new CbzArchive(filePath, pages, files.length, byName, zip);
     } catch (error) {
       await zip.close();
       throw error;
@@ -58,6 +62,31 @@ export class CbzArchive implements ComicArchive {
 
   /** Reads page `index` (0-based); throws a `RangeError` when out of range, or once `close()` has begun. */
   async readPage(index: number): Promise<ComicPage> {
+    const { name: entryName } = this.pageEntry(index);
+    return this.track(async () => {
+      const data = await this.readBounded(entryName);
+      // Copy into a fresh ArrayBuffer: Buffers may be views on a shared pool.
+      return checkedPage({ data: new Uint8Array(data), mimeType: imageMimeType(entryName)! }, entryName);
+    });
+  }
+
+  /**
+   * Size of page `index` from its image header, reading only as much of the entry as the header takes
+   * (a whole page on a network share costs seconds). Null when the format's header isn't read; rejects
+   * as `readPage()` does for an entry or an image above the limits.
+   */
+  async pageSize(index: number): Promise<ImageSize | null> {
+    const entry = this.pageEntry(index);
+    return this.track(async () => {
+      this.handle ??= open(this.path, 'r');
+      const size = await examineEntryHead(await this.handle, entry, MAX_ENTRY_SIZE, readImageSizeFromPrefix);
+      assertSizeWithinLimit(size ?? null, entry.name);
+      return size ?? null;
+    });
+  }
+
+  /** The entry of page `index`, refused when out of range, once closing, or declared too large. */
+  private pageEntry(index: number): StreamZip.ZipEntry {
     const entryName = this.pages[index];
     if (entryName === undefined) {
       throw new RangeError(t('errors:archive.pageOutOfRange', { index, last: this.pages.length - 1 }));
@@ -65,15 +94,19 @@ export class CbzArchive implements ComicArchive {
     if (this.closing) {
       throw new Error(t('errors:archive.closed', { path: this.path }));
     }
-    if ((this.sizes.get(entryName) ?? 0) > MAX_ENTRY_SIZE) {
+    const entry = this.entries.get(entryName)!;
+    if (entry.size > MAX_ENTRY_SIZE) {
       throw new Error(t('errors:archive.entryTooLarge', { entry: entryName }));
     }
-    const read = this.readBounded(entryName);
+    return entry;
+  }
+
+  /** Runs a read that `close()` waits for. */
+  private async track<T>(run: () => Promise<T>): Promise<T> {
+    const read = run();
     this.pendingReads.add(read);
     try {
-      const data = await read;
-      // Copy into a fresh ArrayBuffer: Buffers may be views on a shared pool.
-      return checkedPage({ data: new Uint8Array(data), mimeType: imageMimeType(entryName)! }, entryName);
+      return await read;
     } finally {
       this.pendingReads.delete(read);
     }
@@ -102,6 +135,11 @@ export class CbzArchive implements ComicArchive {
   async close(): Promise<void> {
     this.closing = true;
     await Promise.allSettled([...this.pendingReads]);
+    // A handle that couldn't be opened already failed the reads that wanted it.
+    await this.handle?.then(
+      (handle) => handle.close(),
+      () => undefined,
+    );
     await this.zip.close();
   }
 }
