@@ -198,10 +198,12 @@ export function createMissingFilesCheck({
       await idle();
       waiting -= 1;
       if (quit.signal.aborted) return;
+      // Before any read of the database, which may throw: the walk must not wait in memory for a later retry,
+      // which would take files deleted meanwhile for present.
+      const walked = takeWalk();
       let runs = lock.runs();
       // The user the check is for, whoever is switched to while it looks.
       const library = repo.pinned();
-      const walked = takeWalk();
       const files = library.files();
       // Exact paths: a book the walk saw under another spelling, or moved since, is looked at.
       let candidates = walked ? files.filter((entry) => !walked.has(entry.path)) : files;

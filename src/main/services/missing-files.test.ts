@@ -344,6 +344,17 @@ describe('the walk of the start-up resynchronization', () => {
     expect(check.take()?.books).toMatchObject([{ title: 'a', kind: 'deleted' }]);
   });
 
+  it('is not kept for the next check when the database fails as this one starts', async () => {
+    const { checkAfterWalk, check, repo, root } = await setupSpied(['a.cbz'], []);
+    vi.spyOn(repo, 'pinned').mockImplementationOnce(() => {
+      throw new Error('database unavailable');
+    });
+    await expect(checkAfterWalk(['a.cbz'])).rejects.toThrow('database unavailable');
+    await rm(path.join(root, 'a.cbz'));
+    await check.check();
+    expect(check.take()?.books).toMatchObject([{ title: 'a', kind: 'deleted' }]);
+  });
+
   it('looks at the disk again for what it found when a run starts while it looks', async () => {
     let listings = 0;
     const { check, lock, root } = await setup(['a.cbz'], ['back.cbz'], {
