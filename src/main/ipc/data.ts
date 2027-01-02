@@ -109,7 +109,7 @@ export function registerDataIpc({
       notify({ scope: 'settings' });
       // Thumbnails aren't part of an export: rebuild the cache in the background, without making
       // the import wait for every archive to be opened.
-      void decoder.rebuildThumbnails(libraryRepo.list().map((entry) => entry.path)).catch(() => undefined);
+      void decoder.rebuildThumbnails(libraryRepo.paths()).catch(() => undefined);
       // Same for the pages' sizes of the books the snapshot doesn't carry them for.
       void imageScanner.kick();
       return { status: 'imported', filePath: filePaths[0], ...counts };

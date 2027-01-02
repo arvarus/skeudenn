@@ -201,7 +201,9 @@ export function createMissingFilesCheck({
     take() {
       if (!plan || plan.taken) return null;
       plan.taken = true;
-      return { token: plan.token, books: [...plan.books.values()] };
+      // The user may have changed since the check: only the books the one asking sees.
+      const books = [...plan.books.values()].filter((book) => repo.get(book.id));
+      return books.length === 0 ? null : { token: plan.token, books };
     },
 
     async remove(token, ids) {

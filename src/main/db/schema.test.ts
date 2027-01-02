@@ -32,6 +32,7 @@ describe('migrate', () => {
       'avg_page_width',
       'avg_page_height',
       'finished_at',
+      'visible_to_all',
     ]);
     expect(columnNames(db, 'reading_sessions')).toEqual(['id', 'library_id', 'day', 'seconds', 'user_id']);
     expect(columnNames(db, 'settings')).toEqual(['key', 'value']);
@@ -49,6 +50,7 @@ describe('migrate', () => {
       'tags',
       'finished_at',
       'last_opened_at',
+      'added',
     ]);
     expect(columnNames(db, 'user_settings')).toEqual(['user_id', 'key', 'value']);
     expect(columnNames(db, 'user_achievements')).toEqual(['user_id', 'id', 'unlocked_at']);
@@ -91,8 +93,59 @@ describe('migrate', () => {
     db.exec("INSERT INTO settings VALUES ('theme', '\"dark\"')");
 
     expect(() => migrate(db)).not.toThrow();
-    expect(columnNames(db, 'library')).toHaveLength(19);
+    expect(columnNames(db, 'library')).toHaveLength(20);
     expect(db.prepare('SELECT value FROM settings').get()).toEqual({ value: '"dark"' });
+  });
+});
+
+describe('migration 12 (which books each user sees)', () => {
+  const visibleToAll = (db: DatabaseSync) =>
+    (db.prepare('SELECT id FROM library WHERE visible_to_all = 1 ORDER BY id').all() as { id: string }[]).map((r) => r.id);
+
+  it('keeps for everyone only the books outside the organized and watched folders', () => {
+    const db = new DatabaseSync(':memory:');
+    migrate(db);
+    db.exec(`
+      ALTER TABLE library DROP COLUMN visible_to_all;
+      ALTER TABLE user_books DROP COLUMN added;
+      INSERT INTO library_folders (id, path, added_at) VALUES
+        ('watched', 'C:\\Comics', '1'), ('nested', 'c:\\comics\\manga', '2'), ('shared', '/srv/shared', '3'),
+        ('forgotten', '/srv/old', '4'), ('ghost', '/srv/ghost', '5');
+      INSERT INTO user_library_folders (user_id, folder_id) VALUES ('default', 'watched'), ('deleted-user', 'ghost');
+      INSERT INTO settings (key, value) VALUES ('libraryOrganizationFolder', '"root:shared"');
+    `);
+    const insert = db.prepare(
+      "INSERT INTO library (id, path, title, page_count, added_at, last_opened_at) VALUES (?, ?, ?, 1, '1', '1')",
+    );
+    const books: [string, string][] = [
+      ['in-watched', 'root:watched/a.cbz'],
+      ['in-nested', 'root:nested/a.cbz'],
+      ['in-shared', 'root:shared/a.cbz'],
+      ['absolute-inside', 'C:/comics/b.cbz'],
+      ['in-forgotten', 'root:forgotten/a.cbz'],
+      ['in-ghost', 'root:ghost/a.cbz'],
+      ['loose', '/home/me/a.cbz'],
+      ['sibling', 'C:\\ComicsOld\\a.cbz'],
+    ];
+    for (const [id, file] of books) insert.run(id, file, id);
+    db.exec('PRAGMA user_version = 11');
+
+    migrate(db);
+
+    expect(visibleToAll(db)).toEqual(['in-forgotten', 'in-ghost', 'loose', 'sibling']);
+  });
+
+  it('keeps for everyone the books of a database from before the folders', () => {
+    const db = new DatabaseSync(':memory:');
+    db.exec(`
+      CREATE TABLE library (id TEXT PRIMARY KEY, path TEXT NOT NULL UNIQUE, title TEXT NOT NULL, page_count INTEGER NOT NULL,
+        current_page INTEGER NOT NULL DEFAULT 0, added_at TEXT NOT NULL, last_opened_at TEXT NOT NULL);
+      INSERT INTO library VALUES ('a', '/comics/a.cbz', 'A', 20, 5, '2024-01-01', '2024-01-02');
+    `);
+
+    migrate(db);
+
+    expect(visibleToAll(db)).toEqual(['a']);
   });
 });
 
@@ -115,7 +168,7 @@ describe('versioned migrations', () => {
     const db = new DatabaseSync(':memory:');
     migrate(db);
 
-    expect(userVersion(db)).toBe(11);
+    expect(userVersion(db)).toBe(12);
     expect(indexNames(db)).toEqual(INDEXES);
   });
 
@@ -127,7 +180,7 @@ describe('versioned migrations', () => {
 
     migrate(db);
 
-    expect(userVersion(db)).toBe(11);
+    expect(userVersion(db)).toBe(12);
     expect(indexNames(db)).toEqual(INDEXES);
     expect(db.prepare('SELECT value FROM settings').get()).toEqual({ value: '"dark"' });
   });
@@ -139,7 +192,7 @@ describe('versioned migrations', () => {
 
     migrate(db);
 
-    expect(userVersion(db)).toBe(11);
+    expect(userVersion(db)).toBe(12);
     expect(columnNames(db, 'library')).toContain('finished_at');
     expect(columnNames(db, 'reading_sessions')).toEqual(['id', 'library_id', 'day', 'seconds', 'user_id']);
   });
@@ -151,7 +204,7 @@ describe('versioned migrations', () => {
 
     migrate(db);
 
-    expect(userVersion(db)).toBe(11);
+    expect(userVersion(db)).toBe(12);
     expect(columnNames(db, 'achievements')).toEqual(['id', 'unlocked_at']);
   });
 
@@ -185,6 +238,7 @@ describe('versioned migrations', () => {
         tags: '["Lu"]',
         finished_at: '2024-03-01',
         last_opened_at: '2024-02-01',
+        added: 0,
       },
     ]);
     expect(db.prepare('SELECT user_id, key FROM user_settings ORDER BY key').all()).toEqual([

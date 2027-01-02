@@ -96,8 +96,39 @@ export async function registerComicFile(
     status = repo.register(filePath, title, pageCount, fileCount, size);
   }
   const id = repo.idOfPath(filePath);
-  if (status === 'created' && id && nfo?.metadata) repo.updateMetadata(id, nfo.metadata);
+  if (status === 'created' && id && nfo?.metadata) repo.applyFileMetadata(id, nfo.metadata);
   return { created: status === 'created', id };
+}
+
+/** What {@link addComicFile} did: `exists` when the user already saw the book, `added` when they see it now and didn't before. */
+export type AddedComicFile =
+  | { status: 'exists' }
+  | {
+      status: 'added';
+      /** The entry this call created, for the library organization; null when the library already held the book. */
+      createdId: string | null;
+    };
+
+/**
+ * Adds one comic the user picked ("add a file"): a file the library doesn't know is registered (see
+ * {@link registerComicFile}), one it holds for other users only is not added twice; either way the book
+ * becomes `userId`'s own. Throws when the file can't be opened.
+ */
+export async function addComicFile(
+  repo: LibraryRepository,
+  filePath: string,
+  inspect: (filePath: string) => Promise<ArchiveSummary>,
+  userId: string,
+): Promise<AddedComicFile> {
+  const known = repo.idOfPath(filePath);
+  if (known) {
+    if (repo.isVisible(known, userId)) return { status: 'exists' };
+    repo.claim(known, userId);
+    return { status: 'added', createdId: null };
+  }
+  const { created, id } = await registerComicFile(repo, filePath, inspect);
+  if (id) repo.claim(id, userId);
+  return { status: 'added', createdId: created ? id : null };
 }
 
 /**
@@ -118,7 +149,14 @@ export async function scanIntoLibrary(
   // Checked between files: an aborted scan stops after the file in hand and returns what it did.
   signal?: AbortSignal,
   ignoreHiddenFolders = true,
+  // Called with each comic of the directory the library holds (added now or before): what makes them the
+  // user's own when the folder isn't watched (ADR 0045).
+  claim: (id: string) => void = () => undefined,
 ): Promise<ScanSummary> {
+  const claimFile = (filePath: string) => {
+    const id = repo.idOfPath(filePath);
+    if (id) claim(id);
+  };
   onProgress({ phase: 'scanning', processed: 0, total: 0, currentFile: directory });
   const files = await collectComicFiles(directory, ignoreHiddenFolders);
 
@@ -132,12 +170,14 @@ export async function scanIntoLibrary(
     onProgress({ phase: 'importing', processed: index, total: files.length, currentFile: filePath });
 
     if (repo.hasPath(filePath)) {
+      claimFile(filePath);
       summary.skipped += 1;
       continue;
     }
 
     try {
       const { created, id } = await registerComicFile(repo, filePath, inspect);
+      if (id) claim(id);
       // Another run may have registered the file while it was being opened.
       if (!created) {
         summary.skipped += 1;

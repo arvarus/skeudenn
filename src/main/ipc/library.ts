@@ -29,7 +29,7 @@ import type { FolderCleaner } from '../services/folder-cleanup';
 import { normalizeFolders } from '../services/folder-selection';
 import { addFolderToLibrary } from '../services/library-add-folder';
 import type { LibraryCleaner } from '../services/library-cleanup';
-import { registerComicFile } from '../services/library-scanner';
+import { addComicFile, type AddedComicFile } from '../services/library-scanner';
 import type { MissingFilesCheck } from '../services/missing-files';
 import type { LibraryRemover } from '../services/library-removal';
 import { NOTHING_ORGANIZED, type LibraryOrganizer, type Resynchronizer } from '../services/library-organization';
@@ -205,6 +205,11 @@ export function registerLibraryIpc({
 }: LibraryIpcDependencies): void {
   /** The folders of a dialog waiting for its confirmation (`pickFolders`, then `addFolders`). */
   const pickedFolders = new PickedFolders();
+  /** Which books the user sees changed with their folders: the views load them again. */
+  const notifyVisibility = () => {
+    notify({ scope: 'library' });
+    notify({ scope: 'readingLists' });
+  };
   /** Announces the new state of entries a handler just wrote (the ones that still exist). */
   const notifyUpserted = (...ids: string[]) => {
     const upserted = ids.flatMap((id) => repo.get(id) ?? []);
@@ -230,20 +235,21 @@ export function registerLibraryIpc({
     try {
       const filePath = filePaths[0];
       const title = path.basename(filePath, path.extname(filePath));
-      if (repo.hasPath(filePath)) {
-        return { status: 'exists', title };
-      }
-      let id: string | null;
+      let added: AddedComicFile;
       try {
         // Same path as a scanned file: the `.nfo`, else the decoder counts the pages and caches the cover.
-        ({ id } = await registerComicFile(repo, filePath, (file) => decoder.inspect(file)));
+        added = await addComicFile(repo, filePath, (file) => decoder.inspect(file), activeUser());
       } catch (error) {
         logFileFailure('add file', filePath, error);
         return { status: 'error', message: openErrorMessage(error) };
       }
-      // New row: the library slice reloads (a targeted upsert would need the entry's id).
+      if (added.status === 'exists') return { status: 'exists', title };
+      // New or newly visible: the library slice reloads (a targeted upsert would need the entry's id).
       notify({ scope: 'library' });
-      const organization = id ? await organizer.afterAdd([{ id, path: filePath }]) : NOTHING_ORGANIZED;
+      notify({ scope: 'readingLists' });
+      const organization = added.createdId
+        ? await organizer.afterAdd([{ id: added.createdId, path: filePath }])
+        : NOTHING_ORGANIZED;
       void imageScanner.kick();
       return { status: 'added', title, organization };
     } finally {
@@ -301,6 +307,7 @@ export function registerLibraryIpc({
     folders.add(folder);
     repo.adoptRoots();
     notify({ scope: 'settings', values: { libraryOrganizationFolder: folder } });
+    notifyVisibility();
     return { status: 'ok', folder };
   });
 
@@ -382,12 +389,19 @@ export function registerLibraryIpc({
   handle(
     LIBRARY_CHANNELS.removeFolder,
     args((value) => expectNonEmptyString(value, 'folder', MAX_PATH_LENGTH)),
-    (_event, folder) => folders.remove(folder),
+    (_event, folder) => {
+      folders.remove(folder);
+      notifyVisibility();
+    },
   );
 
-  // Like removeFolder (no notification: the watched folders aren't in the data store), but by id, since an unlinked
-  // folder has no path here. It only stops being watched by the active user.
-  handle(LIBRARY_CHANNELS.removeUnlinkedFolder, args(idArg), (_event, id) => folders.removeById(id));
+  // Like removeFolder, but by id, since an unlinked folder has no path here. It only stops being watched by the
+  // active user.
+  handle(LIBRARY_CHANNELS.removeUnlinkedFolder, args(idArg), (_event, id) => {
+    const removed = folders.removeById(id);
+    if (removed) notifyVisibility();
+    return removed;
+  });
 
   handle(LIBRARY_CHANNELS.listUnlinkedFolders, args(), () => folders.unlinked());
 
@@ -413,9 +427,8 @@ export function registerLibraryIpc({
       repo.adoptRoots();
       // The folder found may be the shared organized folder, whose path every window shows.
       notify({ scope: 'settings', values: { libraryOrganizationFolder: settingsRepo.getAll().libraryOrganizationFolder } });
-      notify({ scope: 'library' });
       // Relinked onto a folder the library already knows, two entries may have become one.
-      notify({ scope: 'readingLists' });
+      notifyVisibility();
       // The comics found again may not have been measured yet.
       void imageScanner.kick();
       return { status: 'ok' };

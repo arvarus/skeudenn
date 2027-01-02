@@ -13,6 +13,7 @@ import {
   type MetadataUpdate,
 } from '../../shared/library';
 import { DEFAULT_USER_ID } from '../../shared/users';
+import { EVERY_BOOK, type BookVisibility } from './book-visibility';
 import { PeopleRepository } from './people-repository';
 import { IDENTITY_PATHS, type PathCodec } from './path-roots';
 import { withTransaction } from './transaction';
@@ -46,6 +47,7 @@ interface UserBookRow {
   tags: string;
   finished_at: string | null;
   last_opened_at: string;
+  added: number;
 }
 
 interface CreditRow {
@@ -87,7 +89,7 @@ function creditFromRow(row: CreditRow): Credit {
 /**
  * The columns of an entry as one user sees it: the library's own, plus that user's progress, rating,
  * tags and last opening (`user_books`; a book they never touched has none: unrated, untagged,
- * page 0, "last opened" when it was added). The one `?` is the user's id.
+ * page 0, "last opened" when it was added). The one `?` is the user's id; a `WHERE` on `l` and `ub` may follow.
  */
 const ENTRY_SELECT = `
   SELECT l.id, l.path, l.title, l.page_count, l.added_at, l.file_count, l.file_size, l.title_locked,
@@ -103,7 +105,15 @@ const CREDITS_QUERY = `
   SELECT c.library_id, c.person_id, p.first_name, p.last_name, c.role
   FROM credits c JOIN people p ON p.id = c.person_id`;
 
-/** Persists the comic library (one row per known file) to the local database, as the active user sees it. */
+/**
+ * Persists the comic library (one row per known file) to the local database, as the active user sees it.
+ *
+ * What a user sees follows `visibility` (ADR 0045). The methods that hand out or change entries apply it:
+ * `list`, `get`, `files`, `lastOpenedPath`, `updateProgress`, `updateRating`, `updateTags`, `updateMetadata(Many)`.
+ * Those about the files themselves work on the whole library, whoever sees each book: `hasPath`, `idOfPath`,
+ * `paths`, `allFiles`, `unmeasured`, `updateImageStats`, `updatePath`, `adoptRoots`, `register`, `remove`
+ * and `clear` (an entry a user can't see must still not be added twice, nor lose its cover).
+ */
 export class LibraryRepository {
   private readonly people: PeopleRepository;
 
@@ -111,36 +121,70 @@ export class LibraryRepository {
    * `userId` says whose rating, tags and progress the reads and writes are about (the active user, in
    * the app); the books and their metadata are the library's, common to everyone. `paths` converts
    * between the paths the database stores (relative to a library folder, see `PathRoots`) and the
-   * absolute ones everything else works with: no method takes or returns a stored path.
+   * absolute ones everything else works with: no method takes or returns a stored path. `visibility` says
+   * which books each user sees (every book by default).
    */
   constructor(
     private readonly db: Database,
     private readonly userId: () => string = () => DEFAULT_USER_ID,
     private readonly codec: PathCodec = IDENTITY_PATHS,
+    private readonly visibility: BookVisibility = EVERY_BOOK,
   ) {
     this.people = new PeopleRepository(db);
   }
 
-  /** Gives the active user a `user_books` row for the book, unless they have one; false when the book isn't in the library. */
-  private ensureUserBook(id: string): boolean {
+  /** Gives `userId` a `user_books` row for the book, unless they have one or the book isn't in the library. */
+  private ensureUserBook(id: string, userId = this.userId()): void {
     this.db
       .prepare(
         `INSERT OR IGNORE INTO user_books (user_id, library_id, last_opened_at)
          SELECT ?, id, added_at FROM library WHERE id = ?`,
       )
-      .run(this.userId(), id);
-    return this.hasId(id);
+      .run(userId, id);
   }
 
-  private hasId(id: string): boolean {
-    return this.db.prepare('SELECT 1 FROM library WHERE id = ?').get(id) !== undefined;
+  /** Whether the book is in the library and `userId` (the active user by default) sees it. */
+  isVisible(id: string, userId = this.userId()): boolean {
+    const { sql, params } = this.visibility.condition(userId);
+    return (
+      this.db
+        .prepare(
+          `SELECT 1 FROM library l LEFT JOIN user_books ub ON ub.library_id = l.id AND ub.user_id = ?
+           WHERE l.id = ? AND ${sql}`,
+        )
+        .get(userId, id, ...params) !== undefined
+    );
   }
 
-  /** Every entry, most recently opened first. */
+  /**
+   * Records that `userId` added the book on their own: they see it from now on, wherever its file is.
+   * Does nothing for an unknown id.
+   */
+  claim(id: string, userId = this.userId()): void {
+    this.ensureUserBook(id, userId);
+    this.db.prepare('UPDATE user_books SET added = 1 WHERE user_id = ? AND library_id = ?').run(userId, id);
+  }
+
+  /**
+   * {@link claim}s the book unless `userId` already sees it, for the ways of adding that shouldn't tie a book
+   * of a folder to the user (opening it, importing it). True when it did.
+   */
+  claimIfHidden(id: string, userId = this.userId()): boolean {
+    if (this.isVisible(id, userId) || this.idOf(id) === null) return false;
+    this.claim(id, userId);
+    return true;
+  }
+
+  private idOf(id: string): string | null {
+    return this.db.prepare('SELECT 1 FROM library WHERE id = ?').get(id) === undefined ? null : id;
+  }
+
+  /** Every entry the active user sees, most recently opened first. */
   list(): LibraryEntry[] {
+    const { sql, params } = this.visibility.condition(this.userId());
     const rows = this.db
-      .prepare(`${ENTRY_SELECT} ORDER BY last_opened_at DESC`)
-      .all(this.userId()) as unknown as LibraryRow[];
+      .prepare(`${ENTRY_SELECT} WHERE ${sql} ORDER BY last_opened_at DESC`)
+      .all(this.userId(), ...params) as unknown as LibraryRow[];
     const credits = new Map<string, Credit[]>();
     const creditRows = this.db
       .prepare(`${CREDITS_QUERY} ORDER BY c.library_id, c.position`)
@@ -153,8 +197,13 @@ export class LibraryRepository {
     return rows.map((row) => fromRow(row, credits.get(row.id) ?? [], this.codec.decode(row.path)));
   }
 
-  /** One entry by id, or null if it isn't (or no longer) in the library. */
+  /** One entry by id, or null if it isn't (or no longer) in the library or the active user doesn't see it. */
   get(id: string): LibraryEntry | null {
+    return this.isVisible(id) ? this.read(id) : null;
+  }
+
+  /** One entry by id as the active user has it, whether they see it or not. */
+  private read(id: string): LibraryEntry | null {
     const row = this.db.prepare(`${ENTRY_SELECT} WHERE l.id = ?`).get(this.userId(), id) as LibraryRow | undefined;
     return row ? fromRow(row, this.creditsOf(id), this.codec.decode(row.path)) : null;
   }
@@ -211,7 +260,8 @@ export class LibraryRepository {
            WHERE user_id = ? AND library_id = ?`,
         )
         .run(now, pageCount, this.userId(), id);
-      return this.get(id) as LibraryEntry;
+      // Not `get()`: a book being added isn't the user's yet (see `claimIfHidden`).
+      return this.read(id) as LibraryEntry;
     });
   }
 
@@ -232,9 +282,15 @@ export class LibraryRepository {
       .filter((row) => row.canonical !== row.path);
   }
 
-  /** The id, title and file of every entry, without reading the rest (the check for missing files). */
+  /** The id, title and file of every entry the active user sees, without reading the rest (the check for missing files). */
   files(): { id: string; title: string; path: string }[] {
-    const rows = this.db.prepare('SELECT id, title, path FROM library').all() as unknown as {
+    const { sql, params } = this.visibility.condition(this.userId());
+    const rows = this.db
+      .prepare(
+        `SELECT l.id, l.title, l.path FROM library l
+         LEFT JOIN user_books ub ON ub.library_id = l.id AND ub.user_id = ? WHERE ${sql}`,
+      )
+      .all(this.userId(), ...params) as unknown as {
       id: string;
       title: string;
       path: string;
@@ -249,7 +305,13 @@ export class LibraryRepository {
     });
   }
 
-  /** Every file of the library, without reading the rest of the entries. */
+  /** The id and file of every entry of the library, whoever sees it. */
+  allFiles(): { id: string; path: string }[] {
+    const rows = this.db.prepare('SELECT id, path FROM library').all() as unknown as { id: string; path: string }[];
+    return rows.map((row) => ({ id: row.id, path: this.codec.decode(row.path) }));
+  }
+
+  /** Every file of the library, whoever sees each, without reading the rest of the entries. */
   paths(): string[] {
     const rows = this.db.prepare('SELECT path FROM library').all() as unknown as { path: string }[];
     return rows.map((row) => this.codec.decode(row.path));
@@ -311,6 +373,7 @@ export class LibraryRepository {
         `UPDATE library AS k SET
            title = CASE WHEN k.title_locked = 0 AND d.title_locked <> 0 THEN d.title ELSE k.title END,
            title_locked = MAX(k.title_locked, d.title_locked),
+           visible_to_all = MAX(k.visible_to_all, d.visible_to_all),
            series = COALESCE(k.series, d.series),
            volume = COALESCE(k.volume, d.volume),
            release_date = COALESCE(k.release_date, d.release_date),
@@ -332,7 +395,7 @@ export class LibraryRepository {
   /** Combines each user's row of the two entries of {@link mergeEntries} into `keep`'s. */
   private mergeUserBooks(keep: string, drop: string): void {
     const read = this.db.prepare(
-      'SELECT user_id, current_page, rating, tags, finished_at, last_opened_at FROM user_books WHERE library_id = ?',
+      'SELECT user_id, current_page, rating, tags, finished_at, last_opened_at, added FROM user_books WHERE library_id = ?',
     );
     const kept = new Map((read.all(keep) as unknown as UserBookRow[]).map((row) => [row.user_id, row]));
     for (const dropped of read.all(drop) as unknown as UserBookRow[]) {
@@ -347,7 +410,7 @@ export class LibraryRepository {
       const tags = new Set([...(JSON.parse(own.tags) as string[]), ...(JSON.parse(dropped.tags) as string[])]);
       this.db
         .prepare(
-          `UPDATE user_books SET current_page = ?, rating = ?, tags = ?, finished_at = ?, last_opened_at = ?
+          `UPDATE user_books SET current_page = ?, rating = ?, tags = ?, finished_at = ?, last_opened_at = ?, added = ?
            WHERE library_id = ? AND user_id = ?`,
         )
         .run(
@@ -356,6 +419,7 @@ export class LibraryRepository {
           JSON.stringify([...tags]),
           finished[0] ?? null,
           own.last_opened_at > dropped.last_opened_at ? own.last_opened_at : dropped.last_opened_at,
+          Math.max(own.added, dropped.added),
           keep,
           own.user_id,
         );
@@ -436,9 +500,13 @@ export class LibraryRepository {
   ): LibraryEntry | null {
     return withTransaction(this.db, () => {
       const source = this.db
-        .prepare('SELECT title, title_locked, series, volume, release_date, language FROM library WHERE id = ?')
+        .prepare(
+          'SELECT title, title_locked, series, volume, release_date, language, visible_to_all FROM library WHERE id = ?',
+        )
         .get(sourceId) as
-        | Pick<LibraryRow, 'title' | 'title_locked' | 'series' | 'volume' | 'release_date' | 'language'>
+        | (Pick<LibraryRow, 'title' | 'title_locked' | 'series' | 'volume' | 'release_date' | 'language'> & {
+            visible_to_all: number;
+          })
         | undefined;
       if (!source || this.hasPath(filePath)) return null;
       const id = randomUUID();
@@ -447,8 +515,8 @@ export class LibraryRepository {
         .prepare(
           `INSERT INTO library
              (id, path, title, page_count, added_at, last_opened_at, file_count, file_size,
-              title_locked, series, volume, release_date, language)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+              title_locked, series, volume, release_date, language, visible_to_all)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           id,
@@ -464,6 +532,7 @@ export class LibraryRepository {
           source.volume,
           source.release_date,
           source.language,
+          source.visible_to_all,
         );
       this.db
         .prepare(
@@ -473,12 +542,13 @@ export class LibraryRepository {
         .run(id, sourceId);
       this.db
         .prepare(
-          `INSERT INTO user_books (user_id, library_id, current_page, rating, tags, finished_at, last_opened_at)
-           SELECT user_id, ?, MIN(current_page, MAX(? - 1, 0)), rating, tags, finished_at, last_opened_at
+          `INSERT INTO user_books (user_id, library_id, current_page, rating, tags, finished_at, last_opened_at, added)
+           SELECT user_id, ?, MIN(current_page, MAX(? - 1, 0)), rating, tags, finished_at, last_opened_at, added
            FROM user_books WHERE library_id = ?`,
         )
         .run(id, stats.pageCount, sourceId);
-      return this.get(id);
+      // Not `get()`: the entry was written, even if the active user (switched meanwhile) doesn't see it.
+      return this.read(id);
     });
   }
 
@@ -523,6 +593,7 @@ export class LibraryRepository {
         );
       this.setCredits(existing.id, entry.credits);
       this.writeUserBook(existing.id, entry);
+      this.claimIfHidden(existing.id);
       return 'updated';
     }
 
@@ -554,6 +625,7 @@ export class LibraryRepository {
       );
     this.setCredits(id, entry.credits);
     this.writeUserBook(id, entry);
+    this.claimIfHidden(id);
     return 'created';
   }
 
@@ -575,13 +647,14 @@ export class LibraryRepository {
   }
 
   /**
-   * Path of the most recently opened comic, if any. Used to reopen the file dialog in the
+   * Path of the most recently opened comic the active user sees, if any. Used to reopen the file dialog in the
    * directory the user last picked a book from, rather than the OS default.
    */
   lastOpenedPath(): string | null {
+    const { sql, params } = this.visibility.condition(this.userId());
     const row = this.db
-      .prepare(`SELECT path FROM (${ENTRY_SELECT}) ORDER BY last_opened_at DESC LIMIT 1`)
-      .get(this.userId()) as { path: string } | undefined;
+      .prepare(`SELECT path FROM (${ENTRY_SELECT} WHERE ${sql}) ORDER BY last_opened_at DESC LIMIT 1`)
+      .get(this.userId(), ...params) as { path: string } | undefined;
     return row ? this.codec.decode(row.path) : null;
   }
 
@@ -590,7 +663,8 @@ export class LibraryRepository {
    * the book's first completion date (`finished_at`), for the reading statistics.
    */
   updateProgress(id: string, currentPage: number): void {
-    if (!this.ensureUserBook(id)) return;
+    if (!this.isVisible(id)) return;
+    this.ensureUserBook(id);
     // Never past the last page, whatever the caller sent: `resumePage` would point at nothing.
     this.db
       .prepare(
@@ -611,14 +685,18 @@ export class LibraryRepository {
 
   /** Sets the user rating: 0 (unrated) to 5. The value is stored as given, not clamped. */
   updateRating(id: string, rating: number): void {
-    if (!this.ensureUserBook(id)) return;
+    if (!this.isVisible(id)) return;
+    this.ensureUserBook(id);
     this.db.prepare('UPDATE user_books SET rating = ? WHERE user_id = ? AND library_id = ?').run(rating, this.userId(), id);
   }
 
-  /** Stores the average page size measured by the background scan; returns the updated entry, or null if the id is unknown. */
+  /**
+   * Stores the average page size measured by the background scan; returns the updated entry, or null if the id is
+   * unknown. The entry is returned whether the active user sees it or not: check {@link isVisible} before showing it.
+   */
   updateImageStats(id: string, width: number, height: number): LibraryEntry | null {
     this.db.prepare('UPDATE library SET avg_page_width = ?, avg_page_height = ? WHERE id = ?').run(width, height, id);
-    return this.get(id);
+    return this.read(id);
   }
 
   /** Forgets the measured page size, after the pages were replaced: the background scan measures them again. */
@@ -642,7 +720,8 @@ export class LibraryRepository {
 
   /** Replaces the entry's tags. Tagging a book `Lu` also records its first completion date, like reaching its last page. */
   updateTags(id: string, tags: string[]): void {
-    if (!this.ensureUserBook(id)) return;
+    if (!this.isVisible(id)) return;
+    this.ensureUserBook(id);
     this.db
       .prepare('UPDATE user_books SET tags = ? WHERE user_id = ? AND library_id = ?')
       .run(JSON.stringify(tags), this.userId(), id);
@@ -677,10 +756,23 @@ export class LibraryRepository {
     );
   }
 
+  /**
+   * Writes what a comic's `.nfo` says on the entry just registered for it, whether the active user sees it or
+   * not (yet): unlike `updateMetadata()`, it is about the file being added, not a user's edit.
+   */
+  applyFileMetadata(id: string, update: MetadataUpdate): void {
+    withTransaction(this.db, () => this.writeColumns(id, update));
+  }
+
   private writeMetadata(id: string, update: MetadataUpdate): LibraryEntry | null {
     if (!this.get(id)) {
       return null;
     }
+    this.writeColumns(id, update);
+    return this.get(id);
+  }
+
+  private writeColumns(id: string, update: MetadataUpdate): void {
     const columns: Record<string, string | number | null> = {};
     if (update.title !== undefined) {
       columns.title = update.title;
@@ -700,7 +792,6 @@ export class LibraryRepository {
     if (update.credits !== undefined) {
       this.setCredits(id, update.credits);
     }
-    return this.get(id);
   }
 
   /**

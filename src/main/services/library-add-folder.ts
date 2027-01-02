@@ -45,7 +45,8 @@ export interface AddFolderDependencies {
 export interface AddFolderOptions {
   /**
    * Whether the folders become library folders of the active user (listed in Paramètres › Bibliothèque,
-   * walked by every resynchronization). Off, the comics are added like files added one by one: nothing is
+   * walked by every resynchronization). Off, the comics are added like files added one by one, and are the
+   * user's own (they see them whoever else added them first): nothing is
    * remembered about the folders, and a comic under an existing library folder is still stored relative to it.
    */
   watch: boolean;
@@ -92,7 +93,11 @@ export async function addFolderToLibrary(
         break;
       }
       // Watched for the user who picked it, before the long scan: its books are then stored relative to it at once.
-      if (watch) folders.add(folder);
+      if (watch) {
+        folders.add(folder);
+        // At once, so a comic already recorded under a parent folder is found, not added twice.
+        repo.adoptRoots();
+      }
       const label = toScan.length > 1 ? { index: index + 1, count: toScan.length, name: path.basename(folder) || folder } : undefined;
       const summary = await scanIntoLibrary(
         repo,
@@ -102,6 +107,8 @@ export async function addFolderToLibrary(
         (filePath) => decoder.inspect(filePath),
         signal,
         ignoreHiddenFolders,
+        // Not watched, the folder shows nothing by itself: its comics are the user's own.
+        watch ? undefined : (id) => repo.claim(id, startedBy),
       );
       added += summary.added;
       skipped += summary.skipped;
@@ -115,9 +122,9 @@ export async function addFolderToLibrary(
       }
     }
     onProgress({ phase: 'done', processed: total, total, currentFile: '' });
-    // The comics already in the library under a watched folder are stored relative to it from now on.
-    if (watch) repo.adoptRoots();
     notify({ scope: 'library' });
+    // Books that just became visible get their places in the lists back.
+    notify({ scope: 'readingLists' });
     // Another user is active now: their organized folder is not the one this addition was made for.
     // A stopped scan moves nothing: the user asked to stop, not to move files.
     const organize = activeUser() === startedBy && !cancelled;

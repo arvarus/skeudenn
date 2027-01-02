@@ -278,7 +278,63 @@ const MIGRATIONS: Migration[] = [
     version: 11,
     run: (db) => shareOrganizedFolder(db),
   },
+  {
+    // A user now sees only some of the books (ADR 0045): `user_books.added` records those they added on
+    // their own, and `library.visible_to_all` those that were already there, in no folder anyone sees.
+    version: 12,
+    run: (db) => {
+      addColumnIfMissing(db, 'user_books', 'added', 'INTEGER NOT NULL DEFAULT 0');
+      addColumnIfMissing(db, 'library', 'visible_to_all', 'INTEGER NOT NULL DEFAULT 0');
+      keepLooseBooksVisible(db);
+    },
+  },
 ];
+
+/**
+ * Migration 12: marks the books that are in no folder watched by a user nor in the organized folder, which
+ * every user keeps seeing. Only the recorded paths of the folders are known here, not where each machine has
+ * them: the books stored relative to a folder are recognized by its id, the others by their path.
+ */
+function keepLooseBooksVisible(db: DatabaseSync): void {
+  const folders = db.prepare('SELECT id, path FROM library_folders').all() as { id: string; path: string }[];
+  const covering = new Set(
+    (
+      db
+        .prepare('SELECT DISTINCT w.folder_id FROM user_library_folders w JOIN users u ON u.id = w.user_id')
+        .all() as { folder_id: string }[]
+    ).map((row) => row.folder_id),
+  );
+  const shared = db.prepare("SELECT value FROM settings WHERE key = 'libraryOrganizationFolder'").get() as
+    | { value: string }
+    | undefined;
+  const sharedId = /^"root:([^"/]+)"$/.exec(shared?.value ?? '')?.[1];
+  if (sharedId !== undefined) covering.add(sharedId);
+
+  // Either separator, no trailing one; a Windows path (drive letter or share) is compared ignoring case.
+  const comparable = (value: string): string => {
+    const slashed = value.replace(/\\/g, '/').replace(/\/+$/, '');
+    return /^([a-z]:|\/\/)/i.test(slashed) ? slashed.toLowerCase() : slashed;
+  };
+  const containers = folders.filter((folder) => covering.has(folder.id)).map((folder) => `${comparable(folder.path)}/`);
+  const recorded = new Map(folders.map((folder) => [folder.id, folder.path]));
+  const covered = (stored: string): boolean => {
+    let location = stored;
+    const root = /^root:([^/]+)\/(.*)$/.exec(stored);
+    if (root) {
+      if (covering.has(root[1])) return true;
+      const folder = recorded.get(root[1]);
+      if (folder === undefined) return false;
+      location = `${comparable(folder)}/${root[2]}`;
+    }
+    const file = comparable(location);
+    return containers.some((container) => file.startsWith(container));
+  };
+
+  const mark = db.prepare('UPDATE library SET visible_to_all = 1 WHERE id = ?');
+  for (const book of db.prepare('SELECT id, path FROM library').all() as { id: string; path: string }[]) {
+    if (!covered(book.path)) mark.run(book.id);
+  }
+}
 
 /** Migration 11. */
 function shareOrganizedFolder(db: DatabaseSync): void {

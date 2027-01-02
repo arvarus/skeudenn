@@ -17,6 +17,20 @@ interface FolderRow {
   path: string;
 }
 
+/** The id of the organized folder every user shares, when one is chosen. */
+export function sharedFolderId(db: Database): string | undefined {
+  const row = db.prepare("SELECT value FROM settings WHERE key = 'libraryOrganizationFolder'").get() as
+    | { value: string }
+    | undefined;
+  let stored: unknown;
+  try {
+    stored = row === undefined ? undefined : JSON.parse(row.value);
+  } catch {
+    return undefined;
+  }
+  return typeof stored === 'string' && stored.startsWith(ROOT_PREFIX) ? stored.slice(ROOT_PREFIX.length) : undefined;
+}
+
 function samePath(a: string, b: string): boolean {
   return path.resolve(a) === path.resolve(b);
 }
@@ -87,20 +101,6 @@ export class LibraryFolderRepository implements FolderSettingCodec {
     });
   }
 
-  /** The id of the organized folder every user shares, when one is chosen. */
-  private sharedId(): string | undefined {
-    const row = this.db.prepare("SELECT value FROM settings WHERE key = 'libraryOrganizationFolder'").get() as
-      | { value: string }
-      | undefined;
-    let stored: unknown;
-    try {
-      stored = row === undefined ? undefined : JSON.parse(row.value);
-    } catch {
-      return undefined;
-    }
-    return typeof stored === 'string' && stored.startsWith(ROOT_PREFIX) ? stored.slice(ROOT_PREFIX.length) : undefined;
-  }
-
   /**
    * The folders with no path on this machine that the active user watches, and the shared organized
    * folder (marked `shared`) whoever watches it, in the order they were added. Scoped like `list()`: a
@@ -115,7 +115,7 @@ export class LibraryFolderRepository implements FolderSettingCodec {
           .all(this.userId()) as { folder_id: string }[]
       ).map((row) => row.folder_id),
     );
-    const shared = this.sharedId();
+    const shared = sharedFolderId(this.db);
     return this.rows()
       .filter((row) => (watched.has(row.id) || row.id === shared) && this.roots.get(row.id) === undefined)
       .map((row) => (row.id === shared ? { ...row, shared: true } : row));
@@ -175,7 +175,8 @@ export class LibraryFolderRepository implements FolderSettingCodec {
   }
 
   /**
-   * Stops watching a folder for the active user. Its comics stay in the library, and the folder itself
+   * Stops watching a folder for the active user. Its comics stay in the library, hidden from this user unless
+   * another rule shows them (see `BookVisibility`), and the folder itself
    * is kept since their stored paths are relative to it (and other users may watch it).
    */
   remove(folderPath: string): void {

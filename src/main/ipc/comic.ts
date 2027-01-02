@@ -78,15 +78,18 @@ export function registerComicIpc(
         });
       }
       owners.add(sender.id, comic.id);
-      // Anonymous read: with the option off, a book the library doesn't know is not added (unless it was
+      const known = libraryRepo.idOfPath(comic.path);
+      // Anonymous read: with the option off, a book the library doesn't know (or hides from this user) is not added (unless it was
       // picked from the library page's "add a file"), so nothing is saved for it (no entry, no progress, no cover) and it reopens from its first page.
       const anonymous =
-        !picked?.addToLibrary && !settingsRepo.getAll().addOpenedBooksToLibrary && !libraryRepo.hasPath(comic.path);
+        !picked?.addToLibrary && !settingsRepo.getAll().addOpenedBooksToLibrary && !(known && libraryRepo.isVisible(known));
       if (anonymous) {
         return { status: 'ok', comic: { ...comic, libraryId: null, resumePage: 0 } };
       }
       const { size } = await stat(comic.path);
       const entry = libraryRepo.touch(comic.path, comic.title, comic.pageCount, comic.fileCount, size);
+      // A picked file is being added: the book becomes the user's own unless their folders already show it.
+      if (picked && libraryRepo.claimIfHidden(entry.id)) notify({ scope: 'readingLists' });
       // Opening bumps `lastOpenedAt` (and may refresh the title and page count).
       notify({ scope: 'library', upserted: [entry] });
       // A book new to the library (or never measured) joins the background measure of the pages.

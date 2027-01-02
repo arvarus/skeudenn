@@ -14,6 +14,7 @@ import { spawnPdfProcess } from './main/pdf/spawn-pdf-process';
 import { AchievementRepository } from './main/db/achievement-repository';
 import { createBackup, isBackupDue } from './main/db/backup-service';
 import { databaseLocation, openDatabase } from './main/db/database';
+import { FolderBookVisibility } from './main/db/book-visibility';
 import { LibraryFolderRepository } from './main/db/library-folder-repository';
 import { PathRoots, fileRootsStore } from './main/db/path-roots';
 import { LibraryRepository } from './main/db/library-repository';
@@ -277,7 +278,9 @@ async function runStartup(step: StepRunner, pickedFiles: PickedFiles, quitting: 
   const activeUser = () => userRepo.activeId();
   // The books are stored relative to their library folder; where each folder is lives on this machine only.
   const pathRoots = new PathRoots(fileRootsStore(path.join(app.getPath('userData'), 'library-roots.json')));
-  const libraryRepo = new LibraryRepository(db, activeUser, pathRoots);
+  // Which books each user sees (ADR 0045), the same rule for the library, the lists and the statistics.
+  const visibility = new FolderBookVisibility(db, pathRoots);
+  const libraryRepo = new LibraryRepository(db, activeUser, pathRoots, visibility);
   const folderRepo = new LibraryFolderRepository(db, pathRoots, activeUser);
   // Folders already on this machine (a database from before the roots, or the same layout elsewhere), then
   // the books under them made relative.
@@ -293,9 +296,9 @@ async function runStartup(step: StepRunner, pickedFiles: PickedFiles, quitting: 
   });
   const settingsRepo = new SettingsRepository(db, activeUser, folderRepo);
   const settings = await step('read settings', () => settingsRepo.getAll());
-  const readingListRepo = new ReadingListRepository(db, activeUser);
+  const readingListRepo = new ReadingListRepository(db, activeUser, visibility);
   const achievementRepo = new AchievementRepository(db, activeUser);
-  const statsRepo = new StatsRepository(db, activeUser);
+  const statsRepo = new StatsRepository(db, activeUser, visibility);
   // Archives and covers are decoded in their own process: a booby-trapped file can only take that one down.
   // The thumbnails are a cache, so they stay in userData even when the database lives elsewhere.
   const decoder = new DecoderClient(spawnDecoderProcess, path.join(app.getPath('userData'), 'thumbnails'));
@@ -310,7 +313,9 @@ async function runStartup(step: StepRunner, pickedFiles: PickedFiles, quitting: 
     isOnlineOnly,
     isDatabaseReachable: () => db.isReachable(),
     onProgress: broadcastImageScanProgress,
-    onUpdated: (entries) => broadcastDataChange({ scope: 'library', upserted: entries }),
+    // Every book is measured, but a window is only told of those its user sees.
+    onUpdated: (entries) =>
+      broadcastDataChange({ scope: 'library', upserted: entries.filter((entry) => libraryRepo.isVisible(entry.id)) }),
     // The page sizes complete the facts a `.nfo` records, so that the next scan needn't open the book.
     onMeasured: async (entry) => {
       if (settingsRepo.getAll().libraryWriteNfo) await completeNfo(entry);
