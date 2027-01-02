@@ -134,9 +134,18 @@ export interface MissingFilesCheck {
    * Looks for the missing files of the whole library without holding the lock, so that no action of the
    * user is refused meanwhile. It starts once no run holds it, and whenever one ran during the check (it
    * may have been moving or rewriting files) what was found is checked again once it is over. Keeps the
-   * result for {@link take} and calls `announce`, unless there is nothing.
+   * result for {@link take} and calls `announce`, unless there is nothing. The books a {@link useWalk} says are
+   * there aren't looked at.
    */
   check(): Promise<void>;
+  /**
+   * Gives the check waiting for the run in progress the absolute paths that run saw on disk, so that it only
+   * looks for the other books. To call while the run still holds the lock (`ResyncOptions.onWalked`).
+   * Used by that check only, then released; ignored when no check is waiting, and dropped when another run
+   * took the lock before the check could look (it may have moved files). A file deleted since it was seen is
+   * therefore only found by the next check.
+   */
+  useWalk(files: ReadonlySet<string>): void;
   /**
    * The books found that the current user sees and that weren't handed out yet, once, to a single window; the
    * others are kept for the user who sees them. Null when nothing is waiting for this one.
@@ -168,19 +177,38 @@ export function createMissingFilesCheck({
   /** Those handed out, under the token of each offer. */
   const offers = new Map<string, Map<string, MissingBook>>();
 
+  /** The checks waiting for a run to end before their first look. */
+  let waiting = 0;
+  /** What the run being waited for saw on disk, and the count of runs that run is. */
+  let walk: { files: ReadonlySet<string>; run: number } | null = null;
+  /** The files known to be there, handed out once: none when another run started since. */
+  const takeWalk = (): ReadonlySet<string> | null => {
+    const files = walk?.run === lock.runs() ? walk.files : null;
+    walk = null;
+    return files;
+  };
+
   const idle = async () => {
     while (lock.busy()) await lock.whenIdle();
   };
 
   return {
     async check() {
+      waiting += 1;
       await idle();
+      waiting -= 1;
       if (quit.signal.aborted) return;
+      // Before any read of the database, which may throw: the walk must not wait in memory for a later retry,
+      // which would take files deleted meanwhile for present.
+      const walked = takeWalk();
       let runs = lock.runs();
       // The user the check is for, whoever is switched to while it looks.
       const library = repo.pinned();
-      let candidates = library.files();
-      const checked = candidates.length;
+      const files = library.files();
+      // Exact paths: a book the walk saw under another spelling, or moved since, is looked at.
+      let candidates = walked ? files.filter((entry) => !walked.has(entry.path)) : files;
+      const looked = candidates.filter((entry) => !entry.path.startsWith(ROOT_PREFIX)).length;
+      const counts = `files=${files.length} walked=${files.length - candidates.length} looked=${looked}`;
       // The time spent looking, without the waits for the runs, for the debug log.
       let spent = 0;
       const look = async () => {
@@ -208,11 +236,15 @@ export function createMissingFilesCheck({
       }
       // It holds no run lock, so this is its only trace in the debug log: counts and duration, never the books.
       const deleted = [...books.values()].filter((book) => book.kind === 'deleted').length;
-      logDebug('info', 'main', `missing files check: deleted=${deleted} inaccessible=${books.size - deleted} files=${checked} in ${Math.round(spent)} ms`);
+      logDebug('info', 'main', `missing files check: deleted=${deleted} inaccessible=${books.size - deleted} ${counts} in ${Math.round(spent)} ms`);
       if (books.size === 0) return;
       pending = books;
       offers.clear();
       announce();
+    },
+
+    useWalk(files) {
+      if (waiting > 0) walk = { files, run: lock.runs() };
     },
 
     take() {
@@ -256,6 +288,7 @@ export function createMissingFilesCheck({
 
     dispose() {
       quit.abort();
+      walk = null;
       pending.clear();
       offers.clear();
     },

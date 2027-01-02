@@ -43,6 +43,8 @@ export interface ResyncSummary {
   addedEntries: { id: string; path: string }[];
   /** Ids of the removed entries and the path of their file, for the caller's follow-up (thumbnails, notifications). */
   removedEntries: { id: string; path: string }[];
+  /** The absolute path of every comic the walks saw on disk, as they were when walked (added, known or unreadable alike). */
+  walkedFiles: ReadonlySet<string>;
   /** Stopped through the signal before the end. */
   cancelled: boolean;
 }
@@ -114,6 +116,8 @@ export async function resyncLibrary(
   ignoreHiddenFolders = true,
   removeMissing = true,
 ): Promise<ResyncSummary> {
+  /** The files the walks saw. */
+  const walked = new Set<string>();
   const summary: ResyncSummary = {
     added: 0,
     removed: 0,
@@ -124,6 +128,7 @@ export async function resyncLibrary(
     unreachable: 0,
     removedEntries: [],
     addedEntries: [],
+    walkedFiles: walked,
     cancelled: false,
   };
   const stopped = () => signal?.aborted === true;
@@ -152,8 +157,6 @@ export async function resyncLibrary(
   };
 
   const walker = createFolderWalker(ignoreHiddenFolders);
-  /** The files the walks saw. */
-  const walked = new Set<string>();
   for (const folder of folders) {
     // Ends the previous folder's step, whichever way its turn was left.
     endStep();
