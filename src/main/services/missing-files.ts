@@ -116,7 +116,7 @@ export async function findMissingFiles(
 
 /** What {@link createMissingFilesCheck} works with. */
 export interface MissingFilesDependencies {
-  repo: Pick<LibraryRepository, 'files' | 'get' | 'removeMany'>;
+  repo: Pick<LibraryRepository, 'files' | 'get' | 'removeMany' | 'pinned'>;
   /** The decoder process, for the thumbnails of the removed books. */
   decoder: RemovalDecoder;
   /** Announces a write to every window. */
@@ -137,7 +137,10 @@ export interface MissingFilesCheck {
    * result for {@link take} and calls `announce`, unless there is nothing.
    */
   check(): Promise<void>;
-  /** The result of the check, handed out once, to a single window; null when nothing is waiting. */
+  /**
+   * The books found that the current user sees and that weren't handed out yet, once, to a single window; the
+   * others are kept for the user who sees them. Null when nothing is waiting for this one.
+   */
   take(): MissingFiles | null;
   /**
    * Removes from the library the books `ids` of the check `token` (other ids are ignored), after looking at
@@ -160,8 +163,10 @@ export function createMissingFilesCheck({
   fs = nodeFs,
 }: MissingFilesDependencies): MissingFilesCheck {
   const quit = new AbortController();
-  /** The books offered, under their token; `taken` once a window has them. */
-  let plan: { token: string; books: Map<string, MissingBook>; taken: boolean } | null = null;
+  /** The books found that no window has yet. */
+  let pending = new Map<string, MissingBook>();
+  /** Those handed out, under the token of each offer. */
+  const offers = new Map<string, Map<string, MissingBook>>();
 
   const idle = async () => {
     while (lock.busy()) await lock.whenIdle();
@@ -172,14 +177,16 @@ export function createMissingFilesCheck({
       await idle();
       if (quit.signal.aborted) return;
       let runs = lock.runs();
-      let candidates = repo.files();
+      // The user the check is for, whoever is switched to while it looks.
+      const library = repo.pinned();
+      let candidates = library.files();
       let found = await findMissingFiles(candidates, fs, quit.signal);
       // A run started meanwhile: a file it was moving looked gone. Once it is over, only what was found is looked at again.
       while (lock.runs() !== runs && !quit.signal.aborted) {
         await idle();
         if (quit.signal.aborted) return;
         runs = lock.runs();
-        candidates = candidates.filter((entry) => found.has(entry.id) && repo.get(entry.id)?.path === entry.path);
+        candidates = candidates.filter((entry) => found.has(entry.id) && library.get(entry.id)?.path === entry.path);
         found = await findMissingFiles(candidates, fs, quit.signal);
       }
       if (quit.signal.aborted) return;
@@ -188,30 +195,33 @@ export function createMissingFilesCheck({
       for (const entry of candidates) {
         const kind = found.get(entry.id);
         // A folder relinked meanwhile changes paths without the lock.
-        if (kind && repo.get(entry.id)?.path === entry.path) books.set(entry.id, { ...entry, kind });
+        if (kind && library.get(entry.id)?.path === entry.path) books.set(entry.id, { ...entry, kind });
       }
       // It holds no run lock, so this is its only trace in the debug log: counts, never the books.
       const deleted = [...books.values()].filter((book) => book.kind === 'deleted').length;
       logDebug('info', 'main', `missing files check: deleted=${deleted} inaccessible=${books.size - deleted}`);
       if (books.size === 0) return;
-      plan = { token: randomUUID(), books, taken: false };
+      pending = books;
+      offers.clear();
       announce();
     },
 
     take() {
-      if (!plan || plan.taken) return null;
-      plan.taken = true;
-      // The user may have changed since the check: only the books the one asking sees.
-      const books = [...plan.books.values()].filter((book) => repo.get(book.id));
-      return books.length === 0 ? null : { token: plan.token, books };
+      // The user may have changed since the check: only the books the one asking sees leave the waiting ones.
+      const books = [...pending.values()].filter((book) => repo.get(book.id));
+      if (books.length === 0) return null;
+      for (const book of books) pending.delete(book.id);
+      const token = randomUUID();
+      offers.set(token, new Map(books.map((book) => [book.id, book])));
+      return { token, books };
     },
 
     async remove(token, ids) {
-      if (!plan || plan.token !== token) return { status: 'error', message: t('errors:library.missingExpired') };
+      const books = offers.get(token);
+      if (!books) return { status: 'error', message: t('errors:library.missingExpired') };
       const signal = lock.tryStart('remove');
       if (!signal) return { status: 'error', message: lock.busyMessage() };
       try {
-        const { books } = plan;
         const wanted = [...new Set(ids)].flatMap((id) => books.get(id) ?? []);
         const current = wanted.filter((book) => repo.get(book.id)?.path === book.path);
         const found = await findMissingFiles(current, fs, signal);
@@ -222,7 +232,7 @@ export function createMissingFilesCheck({
         });
         const removedIds = removed.map((book) => book.id);
         repo.removeMany(removedIds);
-        plan = null;
+        offers.delete(token);
         if (removedIds.length > 0) {
           notify({ scope: 'library', removed: removedIds });
           // The removed books left the reading lists they were in.
@@ -237,7 +247,8 @@ export function createMissingFilesCheck({
 
     dispose() {
       quit.abort();
-      plan = null;
+      pending.clear();
+      offers.clear();
     },
   };
 }

@@ -7,6 +7,7 @@ import path from 'node:path';
 import { isInside } from '../path-containment';
 import { sharedFolderId } from './library-folder-repository';
 import { ROOT_PREFIX } from './path-roots';
+import { comparableFolderPath } from './schema';
 import type { Database } from './connection';
 
 /**
@@ -38,8 +39,9 @@ export interface FolderLocations {
  * - the books they added on their own (`user_books.added`);
  * - the books that were outside both kinds of folder when the rule appeared (`library.visible_to_all`, migration 12).
  *
- * A book is "of a folder" by its stored path (`root:<id>/…`), which names the deepest library folder holding
- * it: the folders located inside a watched one count as well.
+ * A book is "of a folder" by its stored path (`root:<id>/…`), which names one library folder, the deepest
+ * holding it: the other folders at the same place as a watched one, or inside it, count as well. "Place" is
+ * where the folders are on this machine, or where they were when added: either is enough.
  */
 export class FolderBookVisibility implements BookVisibility {
   constructor(
@@ -47,7 +49,7 @@ export class FolderBookVisibility implements BookVisibility {
     private readonly locations: FolderLocations,
   ) {}
 
-  /** The ids of the library folders whose books `userId` sees: the shared one, those they watch, and those inside them. */
+  /** The ids of the library folders whose books `userId` sees: the shared one, those they watch, and those at or inside the same place. */
   private folderIds(userId: string): string[] {
     const folders = this.db.prepare('SELECT id, path FROM library_folders').all() as unknown as { id: string; path: string }[];
     const chosen = new Set(
@@ -59,9 +61,15 @@ export class FolderBookVisibility implements BookVisibility {
     if (shared !== undefined) chosen.add(shared);
     // A folder not located on this machine is placed where it was when added.
     const located = (folder: { id: string; path: string }) => path.resolve(this.locations.get(folder.id) ?? folder.path);
-    const containers = folders.filter((folder) => chosen.has(folder.id)).map(located);
+    const containers = folders.filter((folder) => chosen.has(folder.id));
+    const atOrInside = (container: { id: string; path: string }, folder: { id: string; path: string }) => {
+      const [outer, inner] = [located(container), located(folder)];
+      if (path.relative(outer, inner) === '' || isInside(outer, inner)) return true;
+      // A folder relocated away from its parent, or not located here: as recorded.
+      return `${comparableFolderPath(folder.path)}/`.startsWith(`${comparableFolderPath(container.path)}/`);
+    };
     return folders
-      .filter((folder) => chosen.has(folder.id) || containers.some((container) => isInside(container, located(folder))))
+      .filter((folder) => chosen.has(folder.id) || containers.some((container) => atOrInside(container, folder)))
       .map((folder) => folder.id);
   }
 

@@ -133,6 +133,26 @@ export class LibraryRepository {
     this.people = new PeopleRepository(db);
   }
 
+  /** The id of the user the reads and writes are about right now. */
+  currentUser(): string {
+    return this.userId();
+  }
+
+  /**
+   * The same library as the current user sees it, whoever the app is switched to afterwards: what a run over
+   * several books works on, so a switch doesn't change which books it covers.
+   */
+  pinned(): LibraryRepository {
+    const userId = this.userId();
+    // Inherits from this one, so that only whose library it is differs.
+    return Object.create(this, { userId: { value: () => userId } }) as LibraryRepository;
+  }
+
+  /** The whole library, for a follow-up on books just added, whoever the app is switched to by then. */
+  unrestricted(): LibraryRepository {
+    return Object.create(this, { visibility: { value: EVERY_BOOK } }) as LibraryRepository;
+  }
+
   /** Gives `userId` a `user_books` row for the book, unless they have one or the book isn't in the library. */
   private ensureUserBook(id: string, userId = this.userId()): void {
     this.db
@@ -247,8 +267,8 @@ export class LibraryRepository {
         // The personal columns of `library` are no longer read (see migration 7): they keep their defaults.
         this.db
           .prepare(
-            `INSERT INTO library (id, path, title, page_count, added_at, last_opened_at, file_count, file_size)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+            `INSERT INTO library (id, path, title, page_count, added_at, last_opened_at, file_count, file_size, visible_to_all)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)`,
           )
           .run(id, this.codec.encode(filePath), title, pageCount, now, now, fileCount, fileSize);
       }
@@ -464,8 +484,9 @@ export class LibraryRepository {
     this.db
       .prepare(
         `INSERT INTO library
-           (id, path, title, page_count, added_at, last_opened_at, file_count, file_size, avg_page_width, avg_page_height)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           (id, path, title, page_count, added_at, last_opened_at, file_count, file_size, avg_page_width, avg_page_height,
+            visible_to_all)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
       )
       .run(
         randomUUID(),
@@ -603,8 +624,8 @@ export class LibraryRepository {
       .prepare(
         `INSERT INTO library
            (id, path, title, page_count, added_at, last_opened_at, file_count, file_size,
-            title_locked, series, volume, release_date, language, avg_page_width, avg_page_height)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            title_locked, series, volume, release_date, language, avg_page_width, avg_page_height, visible_to_all)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
       )
       .run(
         id,

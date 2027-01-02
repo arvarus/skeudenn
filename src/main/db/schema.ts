@@ -280,22 +280,24 @@ const MIGRATIONS: Migration[] = [
   },
   {
     // A user now sees only some of the books (ADR 0045): `user_books.added` records those they added on
-    // their own, and `library.visible_to_all` those that were already there, in no folder anyone sees.
+    // their own, and `library.visible_to_all` those every user sees whatever their folders.
     version: 12,
     run: (db) => {
       addColumnIfMissing(db, 'user_books', 'added', 'INTEGER NOT NULL DEFAULT 0');
-      addColumnIfMissing(db, 'library', 'visible_to_all', 'INTEGER NOT NULL DEFAULT 0');
-      keepLooseBooksVisible(db);
+      // Visible unless said otherwise: a book inserted by an older release into a shared database, which knows
+      // nothing of the column, must not be seen by nobody. This release always writes it.
+      addColumnIfMissing(db, 'library', 'visible_to_all', 'INTEGER NOT NULL DEFAULT 1');
+      hideFolderBooks(db);
     },
   },
 ];
 
 /**
- * Migration 12: marks the books that are in no folder watched by a user nor in the organized folder, which
- * every user keeps seeing. Only the recorded paths of the folders are known here, not where each machine has
+ * Migration 12: every user keeps seeing the books that are in no folder watched by a user nor in the organized
+ * folder; those that are in one stop being visible to all. Only the recorded paths of the folders are known here, not where each machine has
  * them: the books stored relative to a folder are recognized by its id, the others by their path.
  */
-function keepLooseBooksVisible(db: DatabaseSync): void {
+function hideFolderBooks(db: DatabaseSync): void {
   const folders = db.prepare('SELECT id, path FROM library_folders').all() as { id: string; path: string }[];
   const covering = new Set(
     (
@@ -310,12 +312,7 @@ function keepLooseBooksVisible(db: DatabaseSync): void {
   const sharedId = /^"root:([^"/]+)"$/.exec(shared?.value ?? '')?.[1];
   if (sharedId !== undefined) covering.add(sharedId);
 
-  // Either separator, no trailing one; a Windows path (drive letter or share) is compared ignoring case.
-  const comparable = (value: string): string => {
-    const slashed = value.replace(/\\/g, '/').replace(/\/+$/, '');
-    return /^([a-z]:|\/\/)/i.test(slashed) ? slashed.toLowerCase() : slashed;
-  };
-  const containers = folders.filter((folder) => covering.has(folder.id)).map((folder) => `${comparable(folder.path)}/`);
+  const containers = folders.filter((folder) => covering.has(folder.id)).map((folder) => `${comparableFolderPath(folder.path)}/`);
   const recorded = new Map(folders.map((folder) => [folder.id, folder.path]));
   const covered = (stored: string): boolean => {
     let location = stored;
@@ -324,16 +321,26 @@ function keepLooseBooksVisible(db: DatabaseSync): void {
       if (covering.has(root[1])) return true;
       const folder = recorded.get(root[1]);
       if (folder === undefined) return false;
-      location = `${comparable(folder)}/${root[2]}`;
+      location = `${comparableFolderPath(folder)}/${root[2]}`;
     }
-    const file = comparable(location);
+    const file = comparableFolderPath(location);
     return containers.some((container) => file.startsWith(container));
   };
 
-  const mark = db.prepare('UPDATE library SET visible_to_all = 1 WHERE id = ?');
+  const mark = db.prepare('UPDATE library SET visible_to_all = 0 WHERE id = ?');
   for (const book of db.prepare('SELECT id, path FROM library').all() as { id: string; path: string }[]) {
-    if (!covered(book.path)) mark.run(book.id);
+    if (covered(book.path)) mark.run(book.id);
   }
+}
+
+/**
+ * A recorded folder path in the form two of them are compared in, whatever machine wrote them: either
+ * separator, no trailing one; a Windows path (drive letter or share) ignoring case. Used by migration 12 and
+ * by the visibility rule, which must agree: a change here changes what the migration did not.
+ */
+export function comparableFolderPath(value: string): string {
+  const slashed = value.replace(/\\/g, '/').replace(/\/+$/, '');
+  return /^([a-z]:|\/\/)/i.test(slashed) ? slashed.toLowerCase() : slashed;
 }
 
 /** Migration 11. */

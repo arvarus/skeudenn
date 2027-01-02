@@ -140,8 +140,9 @@ export function createLibraryRemover(
   lock: LibraryRunLock,
   files: RemovalFiles,
 ): LibraryRemover {
+  // Taken once per call: a switch of user meanwhile doesn't change which books it covers.
   const context = (): EntryRemovalContext => ({
-    repo,
+    repo: repo.pinned(),
     decoder,
     files,
     organizedRoot: settings.getAll().libraryOrganizationFolder,
@@ -173,7 +174,7 @@ export function createLibraryRemover(
             result.cancelled = true;
             break;
           }
-          const entry = repo.get(id);
+          const entry = removal.repo.get(id);
           if (!entry) continue;
           onProgress({ phase: 'importing', processed: index, total: unique.length, currentFile: entry.path });
           const outcome = await removeEntry(removal, id, deleteFiles);

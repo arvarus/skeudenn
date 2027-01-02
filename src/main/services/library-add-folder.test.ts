@@ -208,7 +208,7 @@ describe('addFolderToLibrary', () => {
       expect(result).toMatchObject({ status: 'ok', folders: 1, added: 2, skipped: 0, total: 2 });
       expect(inspect).toHaveBeenCalledTimes(2);
       expect(add).toHaveBeenCalledTimes(1);
-      expect(add).toHaveBeenCalledWith(parent);
+      expect(add).toHaveBeenCalledWith(parent, 'default');
     });
 
     it('remembers the folder the picked ones share as the last scan folder', async () => {

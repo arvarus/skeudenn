@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
 import { useSettings } from '@/hooks/use-settings';
+import { useActiveUser } from '@/hooks/use-users';
 import { onUserChoiceDone, userChoiceDone } from '@/lib/user-choice';
 import type { MissingBook, MissingFiles } from '@/shared/library';
 
@@ -27,8 +28,12 @@ export function MissingFilesDialog() {
   const [missing, setMissing] = useState<MissingFiles | null>(null);
   const askUser = useSettings().settings.askUserOnStartup;
   const chosen = useSyncExternalStore(onUserChoiceDone, userChoiceDone);
+  const waiting = askUser && !chosen;
+  const userId = useActiveUser()?.id;
 
+  // Taken once the user is chosen, and again after a switch: each is offered the missing books they see.
   useEffect(() => {
+    if (waiting) return;
     let mounted = true;
     const take = async () => {
       const result = await takeMissingFiles();
@@ -40,9 +45,9 @@ export function MissingFilesDialog() {
       mounted = false;
       unsubscribe();
     };
-  }, []);
+  }, [waiting, userId]);
 
-  if (!missing || (askUser && !chosen)) return null;
+  if (!missing || waiting) return null;
   return <MissingFilesChoice key={missing.token} missing={missing} onClose={() => setMissing(null)} />;
 }
 

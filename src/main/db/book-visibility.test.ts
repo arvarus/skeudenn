@@ -2,6 +2,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { beforeEach, describe, expect, it } from 'vitest';
 
+import { MAX_READING_LIST_SIZE } from '../../shared/reading-list';
 import { FolderBookVisibility } from './book-visibility';
 import { buildExport } from './export-service';
 import { applyImport, parseExport } from './import-service';
@@ -109,6 +110,95 @@ describe('book visibility', () => {
     expect(seen()).toEqual([at('comics', 'b.cbz'), at('comics', 'manga', 'a.cbz')]);
     expect(seen(other)).toEqual([at('comics', 'manga', 'a.cbz')]);
     expect(repo.isVisible(id, 'default')).toBe(true);
+  });
+
+  it('counts another folder recorded at the same place, shared or watched', () => {
+    folders.add(at('comics'));
+    add(at('comics', 'a.cbz'));
+    user = other;
+    folders.add(at('elsewhere'));
+    folders.add(at('away'));
+    // Located on this machine where the first one is: the books stay recorded under the first.
+    const [, second, third] = db.prepare('SELECT id FROM library_folders ORDER BY rowid').all() as { id: string }[];
+    folders.relink(second.id, at('comics'));
+
+    expect(seen(other)).toEqual([at('comics', 'a.cbz')]);
+
+    user = other;
+    folders.removeById(second.id);
+    folders.removeById(third.id);
+    expect(seen(other)).toEqual([]);
+    folders.relink(third.id, at('comics'));
+    db.prepare("INSERT INTO settings VALUES ('libraryOrganizationFolder', ?)").run(JSON.stringify(`root:${third.id}`));
+    expect(seen(other)).toEqual([at('comics', 'a.cbz')]);
+  });
+
+  it('keeps a nested folder not located here inside its relocated parent', () => {
+    folders.add(at('recorded'));
+    user = other;
+    folders.add(at('recorded', 'sub'));
+    add(at('recorded', 'sub', 'a.cbz'));
+    const parent = db.prepare('SELECT id FROM library_folders WHERE path = ?').get(at('recorded')) as { id: string };
+    // Another machine: only the parent is located, somewhere else.
+    const here = new PathRoots();
+    here.set(parent.id, at('moved'));
+    const there = new LibraryRepository(db, () => 'default', here, new FolderBookVisibility(db, here));
+
+    expect(there.list()).toHaveLength(1);
+  });
+
+  it('shows everyone a book an older release adds to a shared database', () => {
+    db.prepare(
+      "INSERT INTO library (id, path, title, page_count, added_at, last_opened_at) VALUES ('old', ?, 'o', 1, '1', '1')",
+    ).run(at('loose', 'o.cbz'));
+
+    expect(seen()).toEqual([at('loose', 'o.cbz')]);
+    expect(seen(other)).toEqual([at('loose', 'o.cbz')]);
+  });
+
+  it('keeps the view of the user who started a run', () => {
+    folders.add(at('mine'));
+    add(at('mine', 'a.cbz'));
+    const run = repo.pinned();
+
+    user = other;
+
+    expect(run.list()).toHaveLength(1);
+    expect(repo.list()).toEqual([]);
+  });
+
+  it('leaves hidden books at their places in an imported list', () => {
+    folders.add(at('mine'));
+    folders.add(at('kept'));
+    const a = add(at('kept', 'a.cbz'));
+    const hidden = add(at('mine', 'h.cbz'));
+    const b = add(at('kept', 'b.cbz'));
+    const created = lists.create('Pile');
+    const list = created.status === 'ok' ? created.list : null;
+    lists.addEntries(list?.id ?? '', [a, hidden, b]);
+    folders.remove(at('mine'));
+
+    lists.upsert({ id: list?.id ?? '', name: 'Pile', createdAt: '2026', entryIds: [b, a] });
+    folders.add(at('mine'));
+
+    expect(lists.get(list?.id ?? '')?.entryIds).toEqual([b, hidden, a]);
+  });
+
+  it('never drops a hidden book of a list to keep it within the limit', () => {
+    folders.add(at('mine'));
+    folders.add(at('kept'));
+    const hidden = add(at('mine', 'h.cbz'));
+    const kept = Array.from({ length: MAX_READING_LIST_SIZE }, (_, index) => add(at('kept', `${index}.cbz`)));
+    const created = lists.create('Pile');
+    const id = created.status === 'ok' ? created.list.id : '';
+    lists.addEntry(id, hidden);
+    folders.remove(at('mine'));
+
+    lists.upsert({ id, name: 'Pile', createdAt: '2026', entryIds: kept });
+    folders.add(at('mine'));
+
+    expect(lists.get(id)?.entryIds).toHaveLength(MAX_READING_LIST_SIZE + 1);
+    expect(lists.get(id)?.entryIds[0]).toBe(hidden);
   });
 
   it('follows a book from its new place', () => {

@@ -46,6 +46,24 @@ describe('createLibraryRemover', () => {
     return { remover, notify, lock, decoder, trash, park };
   }
 
+  it('removes every chosen book even when the app switches user during the run', async () => {
+    let user = 'default';
+    const db = new DatabaseSync(':memory:');
+    migrate(db);
+    repo = new LibraryRepository(db, () => user, undefined, {
+      condition: (id) => ({ sql: 'instr(l.path, ?) > 0', params: [id === 'default' ? '' : 'nowhere'] }),
+    });
+    const ids = [await addBook('a.cbz'), await addBook('b.cbz')];
+    const { remover, trash } = setup();
+    trash.mockImplementation(async (filePath: string) => {
+      user = 'other';
+      await rm(filePath);
+    });
+
+    expect(await remover.removeMany(ids, true, vi.fn())).toMatchObject({ removed: 2 });
+    expect(repo.paths()).toEqual([]);
+  });
+
   it('removes the entries, trashes their files, reports each and announces the removal', async () => {
     const a = await addBook('a.cbz');
     const b = await addBook('b.cbz');

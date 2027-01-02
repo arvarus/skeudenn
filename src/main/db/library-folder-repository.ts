@@ -128,9 +128,9 @@ export class LibraryFolderRepository implements FolderSettingCodec {
     return true;
   }
 
-  /** Remembers a folder and watches it for the active user; one that is already known is only watched again. */
-  add(folderPath: string): void {
-    this.watch(this.record(folderPath));
+  /** Remembers a folder and watches it for `userId` (the active user by default); one that is already known is only watched again. */
+  add(folderPath: string, userId = this.userId()): void {
+    this.watch(this.record(folderPath), userId);
   }
 
   /** The stored form of the organized folder: `root:<folder id>`, recording the folder when it is new. */
@@ -168,10 +168,10 @@ export class LibraryFolderRepository implements FolderSettingCodec {
     return id;
   }
 
-  private watch(folderId: string): void {
+  private watch(folderId: string, userId: string): void {
     this.db
       .prepare('INSERT OR IGNORE INTO user_library_folders (user_id, folder_id) VALUES (?, ?)')
-      .run(this.userId(), folderId);
+      .run(userId, folderId);
   }
 
   /**

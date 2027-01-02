@@ -94,7 +94,7 @@ export async function addFolderToLibrary(
       }
       // Watched for the user who picked it, before the long scan: its books are then stored relative to it at once.
       if (watch) {
-        folders.add(folder);
+        folders.add(folder, startedBy);
         // At once, so a comic already recorded under a parent folder is found, not added twice.
         repo.adoptRoots();
       }

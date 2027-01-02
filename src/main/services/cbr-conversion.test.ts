@@ -54,6 +54,25 @@ describe('createCbrConverter', () => {
     return file;
   }
 
+  it('keeps to the books of the user who started, even when the app switches user during the run', async () => {
+    let user = 'default';
+    const db = new DatabaseSync(':memory:');
+    migrate(db);
+    // The second user sees no book at all.
+    repo = new LibraryRepository(db, () => user, undefined, {
+      condition: (id) => ({ sql: 'instr(l.path, ?) > 0', params: [id === 'default' ? '' : 'nowhere'] }),
+    });
+    await addBook('a.cbr');
+    await addBook('b.cbr');
+    const { converter } = setup(async (_from, to) => {
+      user = 'other';
+      await writeFile(to, 'cbz!');
+      return { pageCount: 3, fileCount: 4 };
+    });
+
+    expect(await converter.convert()).toMatchObject({ converted: 2, failed: 0 });
+  });
+
   it('converts the CBR of the organized folder, keeping the entry and parking the original', async () => {
     const cbr = await addBook('Serie/book.cbr');
     await addBook('Serie/other.cbz');

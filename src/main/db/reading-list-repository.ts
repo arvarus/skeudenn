@@ -301,12 +301,16 @@ export class ReadingListRepository {
     } else {
       this.insert(list.id, list.name, list.createdAt);
     }
-    // A snapshot says nothing of the books this user doesn't see: they stay, after its own.
+    // A snapshot says nothing of the books this user doesn't see: they stay where they are, even past the limit.
     const visible = new Set(this.visibleEntryIdsOf(list.id));
-    const hidden = this.entryIdsOf(list.id).filter((entry) => !visible.has(entry));
-    const imported = [...new Set(list.entryIds)].slice(0, MAX_READING_LIST_SIZE).filter((entry) => !hidden.includes(entry));
+    const before = this.entryIdsOf(list.id);
+    const hidden = new Set(before.filter((entry) => !visible.has(entry)));
+    const entries = [...new Set(list.entryIds)].slice(0, MAX_READING_LIST_SIZE).filter((entry) => !hidden.has(entry));
+    before.forEach((entry, index) => {
+      if (hidden.has(entry)) entries.splice(index, 0, entry);
+    });
     this.db.prepare('DELETE FROM reading_list_items WHERE list_id = ?').run(list.id);
-    this.writePositions(list.id, [...imported, ...hidden]);
+    this.writePositions(list.id, entries);
     return exists ? 'updated' : 'created';
   }
 
