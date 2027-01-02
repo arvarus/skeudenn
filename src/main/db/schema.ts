@@ -13,6 +13,9 @@ import { withTransaction } from './transaction';
 /** The user migration 7 creates and hands the existing data to; the same value as `DEFAULT_USER_ID`, frozen here. */
 export const FIRST_USER_ID = 'default';
 
+/** The migration that rebuilds `credits`, after which an existing database is worth compacting. */
+const CREDITS_REBUILD_VERSION = 13;
+
 /** One step of the schema's history, applied at most once per database. */
 interface Migration {
   /** Strictly increasing, starting at 1, without gaps: stored in `PRAGMA user_version` once applied. */
@@ -290,6 +293,29 @@ const MIGRATIONS: Migration[] = [
       hideFolderBooks(db);
     },
   },
+  {
+    // `credits` is rebuilt keyed by its primary key alone (WITHOUT ROWID), which does away with the separate
+    // index behind that key, and `idx_credits_person_id` goes with the old table: no query looks credits up by
+    // person (ADR 0047). Foreign keys are enforced, so a credit whose book or person is gone, which no view can
+    // reach, would make the copy fail: it is left behind.
+    version: CREDITS_REBUILD_VERSION,
+    run: (db) => {
+      db.exec(`
+        CREATE TABLE credits_v13 (
+          library_id TEXT NOT NULL REFERENCES library (id) ON DELETE CASCADE,
+          person_id TEXT NOT NULL REFERENCES people (id),
+          role TEXT NOT NULL,
+          position INTEGER NOT NULL,
+          PRIMARY KEY (library_id, person_id, role)
+        ) WITHOUT ROWID;
+        INSERT INTO credits_v13 (library_id, person_id, role, position)
+          SELECT library_id, person_id, role, position FROM credits
+          WHERE library_id IN (SELECT id FROM library) AND person_id IN (SELECT id FROM people);
+        DROP TABLE credits;
+        ALTER TABLE credits_v13 RENAME TO credits;
+      `);
+    },
+  },
 ];
 
 /**
@@ -427,11 +453,18 @@ export function configureConnection(db: DatabaseSync): void {
  * and a no-op on an up-to-date database, so it runs on every start.
  *
  * A database whose version is ahead of this build (written by a newer release) is left untouched.
+ *
+ * Returns whether this call freed enough of an existing database for it to be worth compacting, which the
+ * caller does, since `VACUUM` can't run inside a migration's transaction: true once, when the `credits` table
+ * of a database that had one is rebuilt.
  */
-export function migrate(db: DatabaseSync): void {
+export function migrate(db: DatabaseSync): boolean {
   const row = db.prepare('PRAGMA user_version').get() as {
     user_version: number;
   };
+  const compactionDue =
+    row.user_version < CREDITS_REBUILD_VERSION &&
+    db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'credits'").get() !== undefined;
   for (const migration of MIGRATIONS) {
     if (migration.version <= row.user_version) continue;
     withTransaction(db, () => {
@@ -439,6 +472,7 @@ export function migrate(db: DatabaseSync): void {
       db.exec(`PRAGMA user_version = ${migration.version}`);
     });
   }
+  return compactionDue;
 }
 
 function addColumnIfMissing(db: DatabaseSync, table: string, column: string, definition: string): void {

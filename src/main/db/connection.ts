@@ -40,7 +40,7 @@ export class DatabaseUnavailableError extends Error {
 const FILE_ERROR_CODES: ReadonlySet<number> = new Set([10, 14]);
 
 /** Whether an error of `node:sqlite` means the connection can't be trusted any more. */
-function isFileError(error: unknown): boolean {
+export function isFileError(error: unknown): boolean {
   const code = (error as { errcode?: unknown } | null)?.errcode;
   // The low byte is the primary code of an extended one (`SQLITE_IOERR_READ`…).
   return typeof code === 'number' && FILE_ERROR_CODES.has(code & 0xff);

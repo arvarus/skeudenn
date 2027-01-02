@@ -8,8 +8,9 @@ import { DatabaseSync } from 'node:sqlite';
 
 import type { DatabaseLocation } from '../../shared/data';
 import { errorText } from '../../shared/errors';
+import { describeError, logDebug } from '../logging/debug-log';
 import { applyPendingRestore } from './backup-service';
-import { openExistingDatabase, ReconnectingDatabase } from './connection';
+import { isFileError, openExistingDatabase, ReconnectingDatabase } from './connection';
 import { configureConnection, migrate } from './schema';
 
 /**
@@ -57,6 +58,25 @@ export function databaseExists(location: DatabaseLocation): boolean {
   }
 }
 
+/**
+ * Gives back to the file the pages a migration freed, and returns the connection to go on with. A failure (a
+ * network share, a lock held elsewhere, a full disk) costs only the space: it is logged and not tried again.
+ * After an I/O error the connection is replaced, as {@link ReconnectingDatabase} does (ADR 0042).
+ */
+function compact(db: DatabaseSync, filePath: string): DatabaseSync {
+  const started = performance.now();
+  try {
+    db.exec('VACUUM');
+    logDebug('info', 'main', `database compacted in ${Math.round(performance.now() - started)} ms`);
+    return db;
+  } catch (error) {
+    logDebug('warn', 'main', `database compaction failed: ${describeError(error)}`);
+    if (!isFileError(error)) return db;
+    db.close();
+    return openExistingDatabase(filePath, 0);
+  }
+}
+
 /** How {@link openDatabaseAt} opens a location. */
 export interface OpenDatabaseOptions {
   /** Whether the folder and the database may be created when they aren't there. */
@@ -66,7 +86,8 @@ export interface OpenDatabaseOptions {
 }
 
 /**
- * Opens the database of `location` and migrates its schema. The connection returned reconnects to that same file
+ * Opens the database of `location`, migrates its schema and, once after a migration that frees much of it,
+ * compacts it (ADR 0047). The connection returned reconnects to that same file
  * after an I/O error, without ever creating it again. Without `create`, nothing is created: a missing file is a
  * {@link DatabaseOpenError}, and a pending restoration is left waiting. An error that isn't about reaching the
  * database is thrown as it is.
@@ -97,7 +118,7 @@ export function openDatabaseAt(
       // `mode=rw`: a file that has gone since it was looked for isn't created again.
       db = openExistingDatabase(filePath, 0);
     }
-    migrate(db);
+    if (migrate(db)) db = compact(db, filePath);
     return new ReconnectingDatabase(db);
   } catch (error) {
     if (db?.isOpen) db.close();
