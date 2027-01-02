@@ -2,6 +2,30 @@
 
 All notable changes to this project are documented here. This file is maintained by [release-please](https://github.com/googleapis/release-please) from the [Conventional Commits](https://www.conventionalcommits.org/) merged into `master`: don't edit released entries by hand. New versions are inserted above the previous ones.
 
+## [1.2.0](https://github.com/arvarus/skeudenn/compare/v1.1.1...v1.2.0) (2027-01-02)
+
+
+### Features
+
+* **library:** merge the entries of a copied folder into the organized folder ([#376](https://github.com/arvarus/skeudenn/issues/376)) ([7163de4](https://github.com/arvarus/skeudenn/commit/7163de4f1a6acf143dffa3f678ada263ff98b735))
+* **library:** show each user the shared books and their own ([#373](https://github.com/arvarus/skeudenn/issues/373)) ([1cd3fa5](https://github.com/arvarus/skeudenn/commit/1cd3fa5a9cd7161e235b141b16d69913806060bb))
+* **settings:** make the organized folder common to every user ([#370](https://github.com/arvarus/skeudenn/issues/370)) ([b78a484](https://github.com/arvarus/skeudenn/commit/b78a484250e07765cf3562680ee380f67bbd3917))
+
+
+### Bug Fixes
+
+* **app:** remove the menu bar on Windows and Linux ([#375](https://github.com/arvarus/skeudenn/issues/375)) ([da84762](https://github.com/arvarus/skeudenn/commit/da84762dafbb9e1b6194c33621102e676a1d25a2))
+* **db:** offer a way out when the database is unreachable at startup ([#372](https://github.com/arvarus/skeudenn/issues/372)) ([08bb936](https://github.com/arvarus/skeudenn/commit/08bb93623ee5a9e8ff3aee849ea9bc4ffa4c9ece))
+* **scan:** read the size of JPEG pages with stray bytes between segments ([#383](https://github.com/arvarus/skeudenn/issues/383)) ([ba6bc6f](https://github.com/arvarus/skeudenn/commit/ba6bc6f163e652918cb292db2ffac72d9d3140cc))
+
+
+### Performance Improvements
+
+* **db:** shrink the credits table and drop its unused index ([#377](https://github.com/arvarus/skeudenn/issues/377)) ([b64335d](https://github.com/arvarus/skeudenn/commit/b64335d218ffcf7179e934ca80b09db1ff11ee61))
+* **resync:** leave existing .nfo files alone at launch ([#381](https://github.com/arvarus/skeudenn/issues/381)) ([c0f3b23](https://github.com/arvarus/skeudenn/commit/c0f3b23b2711c3bcc21e1fb8faeb8c90ad79cdad))
+* **resync:** read folders and .nfo files in parallel ([#382](https://github.com/arvarus/skeudenn/issues/382)) ([4f5f439](https://github.com/arvarus/skeudenn/commit/4f5f4398945b5c29142df894728a69f6ffd5a8a1))
+* **resync:** walk each folder once and reuse the listing ([#380](https://github.com/arvarus/skeudenn/issues/380)) ([684b5a5](https://github.com/arvarus/skeudenn/commit/684b5a58a8435d29f78c41e7d8d5417dc98218c6))
+
 ## [1.1.1](https://github.com/arvarus/skeudenn/compare/v1.1.0...v1.1.1) (2027-01-01)
 
 
