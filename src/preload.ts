@@ -27,6 +27,9 @@ import type {
   AddFileResult,
   AnalyzePdfResult,
   ImageScanProgress,
+  MergeAnalysisResult,
+  MergeFolderResult,
+  MergeFoldersResult,
   LibraryEntry,
   MetadataUpdate,
   OrganizeResult,
@@ -129,13 +132,19 @@ export interface LibraryApi {
   countUnorganized(): Promise<UnorganizedCountResult>;
   /** Moves every library comic not in its place yet into the organized folder (its own subfolder each), whenever it was added. Reports through `onScanProgress`; an error result when the organization is off, its folder unreachable, or a resynchronization or another organization is running. `cancelRun()` stops it before its next comic (`cancelled: true`). */
   organizeAll(): Promise<OrganizeResult>;
+  /** The library folders, watched or not, that hold books outside the organized folder (never that folder itself), with how many; an error result when the organized library is off. */
+  listMergeFolders(): Promise<MergeFoldersResult>;
+  /** First step of merging a copied folder: pairs the books of the folder `folderId` (an `id` of `listMergeFolders`), whoever sees them, with their copies in the organized folder (same file name, case ignored, and same size, one to one) and counts what matches; a copy whose file is gone is left out (folders are only listed, no file is read). An error result when the organized folder is unreachable. Writes nothing; the result's `token` is what `mergeFolder()` takes. */
+  analyzeMerge(folderId: string): Promise<MergeAnalysisResult>;
+  /** Second step: backs up the database (nothing is merged if that fails), then merges each pair of the analysis `token` that still holds into the copy in the organized folder, which takes every user's progress, rating, tags, dates, reading-list places and reading time. No file is touched. As soon as a book is merged, no user watches the old folder any more, and those who did keep seeing what remains in it; the database is then compacted. Progress goes over `onScanProgress`; `cancelRun()` stops it before its next book (`cancelled: true`). The token works once. */
+  mergeFolder(token: string): Promise<MergeFolderResult>;
   /** First step of cleaning the books: lists the files that are not images in the CBZ of `ids` (the whole library when empty), grouped by extension, without touching anything. Progress goes over `onScanProgress`. The result's `token` is what `applyCleanup()` takes. */
   analyzeCleanup(ids: string[]): Promise<CleanupAnalysisResult>;
   /** Second step: rewrites the archives of the analysis `token` without those files, except the kinds whose extension (`.xml`, empty for none) is in `keptExtensions`. The original is replaced only once the new archive has been checked. The token works once. */
   applyCleanup(token: string, keptExtensions: string[]): Promise<CleanupResult>;
   /** Stops the step of cleaning the books in progress (`analyzeCleanup` or `applyCleanup`) before its next book; the book being read or rewritten is finished. A stopped analysis resolves with `cancelled` and leaves no plan; a stopped rewrite resolves with `cancelled: true`, the books already cleaned staying so. False when no cleanup is running. */
   cancelCleanup(): Promise<boolean>;
-  /** Stops the run over the library files in progress, whichever it is and whichever window started it: `addFolders`, `organize`, `organizeAll`, `convertCbr`, `countDeflate64`, `convertDeflate64`, `convertPdf`, `emptyDeleted`, `cleanFolders`, `removeMany`, `resync`, `applyCleanup`, and `analyzeCleanup` and `analyzePdf` too. The run stops before its next item (book, folder, file): the one being moved, rewritten or converted is finished, and what was done stays and is announced. It then resolves with `cancelled: true` (`{ status: 'cancelled' }` for `countDeflate64`, `analyzeCleanup`, `analyzePdf` and `convertPdf`, which yield no partial result). False when nothing is running or a stop was already asked. */
+  /** Stops the run over the library files in progress, whichever it is and whichever window started it: `addFolders`, `organize`, `organizeAll`, `convertCbr`, `countDeflate64`, `convertDeflate64`, `convertPdf`, `emptyDeleted`, `cleanFolders`, `removeMany`, `resync`, `mergeFolder`, `applyCleanup`, and `analyzeCleanup` and `analyzePdf` too. The run stops before its next item (book, folder, file): the one being moved, rewritten or converted is finished, and what was done stays and is announced. It then resolves with `cancelled: true` (`{ status: 'cancelled' }` for `countDeflate64`, `analyzeCleanup`, `analyzePdf` and `convertPdf`, which yield no partial result). False when nothing is running or a stop was already asked. */
   cancelRun(): Promise<boolean>;
   /** How many CBR of the organized folder `convertCbr()` would convert, and what its `.deletedBySkeudenn` folder holds; an error when the organization is off or its folder unreachable. */
   countConvertible(): Promise<ConvertCountResult>;
@@ -187,7 +196,7 @@ export interface LibraryApi {
   onMissingFiles(listener: () => void): () => void;
   /** Removes from the library the books `ids` of the check `token` whose file is still missing; only the database and the thumbnail cache change, no file is touched. */
   removeMissingFiles(token: string, ids: string[]): Promise<RemoveMissingResult>;
-  /** Subscribes to the progress of `addFolders`, `resync` (also the one started at launch, sent to every window), `organizeAll`, `analyzeCleanup`, `applyCleanup`, `convertCbr`, `countDeflate64`, `convertDeflate64`, `analyzePdf`, `convertPdf`, `emptyDeleted`, `cleanFolders` and `removeMany`; returns the unsubscribe function. */
+  /** Subscribes to the progress of `addFolders`, `resync` (also the one started at launch, sent to every window), `organizeAll`, `analyzeCleanup`, `applyCleanup`, `convertCbr`, `countDeflate64`, `convertDeflate64`, `analyzePdf`, `convertPdf`, `emptyDeleted`, `cleanFolders`, `mergeFolder` and `removeMany`; returns the unsubscribe function. */
   onScanProgress(listener: (progress: ScanProgress) => void): () => void;
   /** Where the background measure of the books' page sizes is now (it runs after an import, a resync or the first opening of a book); resolves with the state a window that loads late missed. */
   imageScanStatus(): Promise<ImageScanProgress>;
@@ -419,6 +428,9 @@ const api: SkeudennApi = {
     organize: (token) => ipcRenderer.invoke('library:organize', token),
     countUnorganized: () => ipcRenderer.invoke('library:count-unorganized'),
     organizeAll: () => ipcRenderer.invoke('library:organize-all'),
+    listMergeFolders: () => ipcRenderer.invoke('library:list-merge-folders'),
+    analyzeMerge: (folderId) => ipcRenderer.invoke('library:analyze-merge', folderId),
+    mergeFolder: (token) => ipcRenderer.invoke('library:merge-folder', token),
     analyzeCleanup: (ids) => ipcRenderer.invoke('library:analyze-cleanup', ids),
     applyCleanup: (token, keptExtensions) => ipcRenderer.invoke('library:apply-cleanup', token, keptExtensions),
     cancelCleanup: () => ipcRenderer.invoke('library:cancel-cleanup'),

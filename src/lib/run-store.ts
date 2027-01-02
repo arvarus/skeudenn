@@ -15,6 +15,7 @@ export const RUN_ACTIONS = [
   'convertDeflate64',
   'cleanup',
   'duplicates',
+  'mergeFolder',
   'cleanFolders',
   'emptyDeleted',
 ] as const;

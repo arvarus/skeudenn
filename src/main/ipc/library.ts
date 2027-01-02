@@ -26,6 +26,7 @@ import type { CbrConverter } from '../services/cbr-conversion';
 import type { Deflate64Converter } from '../services/deflate64-conversion';
 import type { PdfConverter } from '../services/pdf-conversion';
 import type { FolderCleaner } from '../services/folder-cleanup';
+import type { FolderMerger } from '../services/folder-merge';
 import { normalizeFolders } from '../services/folder-selection';
 import { addFolderToLibrary } from '../services/library-add-folder';
 import type { LibraryCleaner } from '../services/library-cleanup';
@@ -97,6 +98,9 @@ export const LIBRARY_CHANNELS = {
   organize: 'library:organize',
   countUnorganized: 'library:count-unorganized',
   organizeAll: 'library:organize-all',
+  listMergeFolders: 'library:list-merge-folders',
+  analyzeMerge: 'library:analyze-merge',
+  mergeFolder: 'library:merge-folder',
   analyzeCleanup: 'library:analyze-cleanup',
   applyCleanup: 'library:apply-cleanup',
   cancelCleanup: 'library:cancel-cleanup',
@@ -154,6 +158,8 @@ export interface LibraryIpcDependencies {
   imageScanner: ImageStatsScanner;
   /** The library organization. */
   organizer: LibraryOrganizer;
+  /** The merge of a copied folder into the organized folder. */
+  merger: FolderMerger;
   /** The cleaning of the non-image files of the archives. */
   cleaner: LibraryCleaner;
   /** The conversion of the CBR to CBZ. */
@@ -195,6 +201,7 @@ export function registerLibraryIpc({
   notify,
   imageScanner,
   organizer,
+  merger,
   cleaner,
   converter,
   deflate64,
@@ -325,6 +332,13 @@ export function registerLibraryIpc({
   handle(LIBRARY_CHANNELS.organizeAll, args(), (event) =>
     organizer.organizeAll(scanProgressTo(event)),
   );
+
+  // The folder is named by its id, never a path. The merge reports over the scan channel, like the other runs.
+  handle(LIBRARY_CHANNELS.listMergeFolders, args(), () => merger.folders());
+
+  handle(LIBRARY_CHANNELS.analyzeMerge, args(idArg), (_event, folderId) => merger.analyze(folderId));
+
+  handle(LIBRARY_CHANNELS.mergeFolder, args(tokenArg), (event, token) => merger.merge(token, scanProgressTo(event)));
 
   // Both steps report over the scan channel, which the library page already follows.
   handle(

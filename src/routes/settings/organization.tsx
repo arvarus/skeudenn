@@ -1,11 +1,12 @@
 import { Navigate, createFileRoute } from '@tanstack/react-router';
-import { Copy, Eraser, FileArchive, FolderMinus, FolderTree, RefreshCw, Trash2, Wrench, type LucideIcon } from 'lucide-react';
+import { Copy, Eraser, FileArchive, FolderMinus, FolderTree, Merge, RefreshCw, Trash2, Wrench, type LucideIcon } from 'lucide-react';
 import { useEffect, useState, type ComponentType } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { CleanupDialog } from '@/components/cleanup-dialog';
 import { DuplicatesDialog } from '@/components/duplicates-dialog';
 import { Deflate64Dialog } from '@/components/organization/deflate64-dialog';
+import { MergeFolderDialog } from '@/components/organization/merge-folder-dialog';
 import { ResyncDialog } from '@/components/organization/resync-dialog';
 import {
   CleanFoldersDialog,
@@ -66,6 +67,7 @@ const ACTIONS = [
   { id: 'convertDeflate64', icon: Wrench, needsFolder: false },
   { id: 'cleanup', icon: Eraser, needsFolder: false },
   { id: 'duplicates', icon: Copy, needsFolder: false },
+  { id: 'mergeFolder', icon: Merge, needsFolder: true },
   { id: 'cleanFolders', icon: FolderMinus, needsFolder: true },
   { id: 'emptyDeleted', icon: Trash2, needsFolder: true },
 ] as const satisfies readonly { id: string; icon: LucideIcon; needsFolder: boolean }[];
@@ -78,6 +80,7 @@ const SIMPLE_DIALOGS: Partial<Record<ActionId, ComponentType<ActionDialogProps>>
   organizeAll: OrganizeAllDialog,
   convertCbr: ConvertCbrDialog,
   convertDeflate64: Deflate64Dialog,
+  mergeFolder: MergeFolderDialog,
   cleanFolders: CleanFoldersDialog,
   emptyDeleted: EmptyDeletedDialog,
 };
