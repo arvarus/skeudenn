@@ -13,11 +13,12 @@ import {
   type ScanFailure,
   type ScanProgress,
 } from '../../shared/library';
+import { DISK_CONCURRENCY, forEachConcurrent } from '../concurrency';
 import type { ArchiveSummary } from '../decoder/protocol';
 import type { LibraryRepository } from '../db/library-repository';
 import { ROOT_PREFIX } from '../db/path-roots';
 import { logDebug } from '../logging/debug-log';
-import { isInside } from '../path-containment';
+import { foldPath, isInside } from '../path-containment';
 import { coverSidecarPath } from './cover-sidecar';
 import { createFolderWalker, scanIntoLibrary } from './library-scanner';
 import { completeNfo, nfoPathFor, writeNfoIfMissing } from './nfo';
@@ -85,9 +86,12 @@ async function isMissing(filePath: string): Promise<boolean> {
  * false, nowhere) and a listed cover isn't asked of `extractCover`; one not listed is looked for on disk. The listing is not read again, so a file
  * added, renamed or deleted during the run may only be seen by the next one.
  *
+ * The walk lists several directories and the `nfo` step handles several books at once (`DISK_CONCURRENCY`),
+ * the `.nfo` files still being written one at a time.
+ *
  * Every progress carries its {@link ResyncStep} (one `scan` per folder, then `nfo`, `covers` and
  * `missing`), so the bar that fills once per step can say which one it is. An aborted `signal` stops
- * the run between two files: what was done stays, and the summary says `cancelled`. `ignoreHiddenFolders` (the
+ * the run between two directories or books, once those under way are done: what was done stays, and the summary says `cancelled`. `ignoreHiddenFolders` (the
  * user's setting, read by the caller when the run starts) says whether the walks skip the folders starting with a
  * dot; it never makes an entry go: one is removed only when its file is gone, so turning the option back on keeps
  * the books already registered from a hidden folder.
@@ -164,7 +168,7 @@ export async function resyncLibrary(
     const found = new Set<string>();
     let covered = false;
     const scanned = await scanIntoLibrary(repo, folder, report, inspect, signal, ignoreHiddenFolders, undefined, async () => {
-      const walk = await walker.walk(folder);
+      const walk = await walker.walk(folder, signal);
       covered = walk.covered;
       for (const filePath of walk.files) found.add(filePath);
       return walk.files;
@@ -213,18 +217,32 @@ export async function resyncLibrary(
   if (writeNfos && !stopped()) {
     startStep('nfo', inFolders.length);
     let rewritten = 0;
-    for (const [index, entry] of inFolders.entries()) {
-      if (stopped()) break;
-      report({ phase: 'importing', processed: index, total: inFolders.length, currentFile: entry.path });
+    let done = 0;
+    /** The last book started for each `.nfo`: books sharing one take their turn, in the list's order. */
+    const turns = new Map<string, Promise<void>>();
+    const handleNfo = async (entry: (typeof inFolders)[number]) => {
       if (walker.sidecars.has(nfoPathFor(entry.path))) {
         // The run started at launch only creates the missing ones: it doesn't read those that are there.
-        if (!removeMissing) continue;
+        if (!removeMissing) return;
       } else if (await writeNfoIfMissing(entry)) {
         summary.nfoWritten += 1;
-        continue;
+        return;
       }
       if (await completeNfo(entry)) rewritten += 1;
-    }
+    };
+    await forEachConcurrent(
+      inFolders,
+      DISK_CONCURRENCY,
+      async (entry) => {
+        report({ phase: 'importing', processed: done, total: inFolders.length, currentFile: entry.path });
+        const key = foldPath(nfoPathFor(entry.path));
+        const turn = (turns.get(key) ?? Promise.resolve()).then(() => handleNfo(entry));
+        turns.set(key, turn);
+        await turn;
+        done += 1;
+      },
+      stopped,
+    );
     timed!.details += `, rewritten=${rewritten}`;
     endStep();
   }

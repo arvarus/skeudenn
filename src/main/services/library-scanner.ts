@@ -15,6 +15,7 @@ import {
   type ScanProgress,
 } from '../../shared/library';
 import { errorText } from '../../shared/errors';
+import { createLimiter, DISK_CONCURRENCY } from '../concurrency';
 import { logFileFailure } from '../logging/debug-log';
 import { foldPath } from '../path-containment';
 import type { ArchiveSummary } from '../decoder/protocol';
@@ -58,44 +59,64 @@ export interface FolderWalk {
  * the platform's case rules; two directories of one walk that only differ by case (a case-sensitive folder
  * on Windows) are not reused. The paths are built from the folder as given, whoever listed it. The
  * listings are as old as the first walk: a walker is meant for one run.
+ *
+ * A walk lists `DISK_CONCURRENCY` directories at once; the files come in the order a walk of one
+ * directory at a time would give. An aborted `signal` leaves the directories not listed yet unread: the
+ * walk then returns what it had found.
  */
 export function createFolderWalker(ignoreHiddenFolders = true) {
   // `null`: two directories share the key, neither listing can stand for it.
   const listings = new Map<string, Dirent[] | null>();
   const sidecars = new Set<string>();
 
-  async function walk(directory: string): Promise<FolderWalk> {
-    const files: string[] = [];
+  async function walk(directory: string, signal?: AbortSignal): Promise<FolderWalk> {
     // Kept apart until the walk ends: a walk never reuses its own listings.
     const read: [string, Dirent[]][] = [];
     const covered = Boolean(listings.get(foldPath(directory)));
+    const limit = createLimiter(DISK_CONCURRENCY);
 
-    async function visit(current: string): Promise<void> {
+    async function list(current: string): Promise<Dirent[] | null> {
       const key = foldPath(current);
-      let entries = listings.get(key);
-      if (!entries) {
+      const known = listings.get(key);
+      if (known) return known;
+      return limit(async () => {
+        if (signal?.aborted) return null;
         try {
-          entries = await readdir(current, { withFileTypes: true });
+          const entries = await readdir(current, { withFileTypes: true });
+          entries.sort((a, b) => a.name.localeCompare(b.name));
+          read.push([key, entries]);
+          return entries;
         } catch {
-          return;
+          return null;
         }
-        entries.sort((a, b) => a.name.localeCompare(b.name));
-        read.push([key, entries]);
-      }
+      });
+    }
+
+    /** The comics under `current`, subdirectories listed side by side but placed where their name sorts. */
+    async function visit(current: string): Promise<string[]> {
+      const entries = await list(current);
+      if (!entries) return [];
+      const parts: (string | Promise<string[]>)[] = [];
       for (const entry of entries) {
         const fullPath = path.join(current, entry.name);
         if (entry.isDirectory()) {
           // The parking folder is never part of the library; a hidden folder (`.cache`, `.git`…) is not either, unless the user asked.
           const skipped = entry.name === DELETED_BY_SKEUDENN_FOLDER || (ignoreHiddenFolders && isHiddenFolderName(entry.name));
-          if (!skipped) await visit(fullPath);
+          if (!skipped) parts.push(visit(fullPath));
         } else if (entry.isFile()) {
-          if (isSupportedComicFile(entry.name)) files.push(fullPath);
+          if (isSupportedComicFile(entry.name)) parts.push(fullPath);
           else if (entry.name.endsWith('.nfo') || entry.name.endsWith(COVER_SIDECAR_SUFFIX)) sidecars.add(fullPath);
         }
       }
+      const files: string[] = [];
+      for (const part of await Promise.all(parts)) {
+        if (typeof part === 'string') files.push(part);
+        else for (const filePath of part) files.push(filePath);
+      }
+      return files;
     }
 
-    await visit(directory);
+    const files = await visit(directory);
     for (const [key, entries] of read) listings.set(key, listings.has(key) ? null : entries);
     return { files, covered };
   }
@@ -116,9 +137,10 @@ export function createFolderWalker(ignoreHiddenFolders = true) {
  * name). The `.deletedBySkeudenn` parking folder is skipped at any depth whatever it says, or the
  * books parked there would be added back. Symlinks are never followed: `isDirectory()` is
  * false for them, which also rules out cycles. The folder given is always walked, whatever its own name.
+ * Several directories are listed at once, and an aborted `signal` stops listing ({@link createFolderWalker}).
  */
-export async function collectComicFiles(directory: string, ignoreHiddenFolders = true): Promise<string[]> {
-  return (await createFolderWalker(ignoreHiddenFolders).walk(directory)).files;
+export async function collectComicFiles(directory: string, ignoreHiddenFolders = true, signal?: AbortSignal): Promise<string[]> {
+  return (await createFolderWalker(ignoreHiddenFolders).walk(directory, signal)).files;
 }
 
 /**
@@ -191,7 +213,7 @@ export async function addComicFile(
  * library are skipped without being opened, and one unreadable file only costs itself (`failed`),
  * never the rest of the scan. Opening is `inspect`'s job (the decoder process, which also caches the
  * cover): the scanner itself never parses an archive, it only owns the walk and the database.
- * An aborted `signal` stops it between two files. `ignoreHiddenFolders` is the setting of that name, as
+ * An aborted `signal` stops it between two directories of the walk or two files. `ignoreHiddenFolders` is the setting of that name, as
  * {@link collectComicFiles} takes it. `listFiles` lists the directory's comics (a resynchronization gives its
  * own walker, which reads each directory once over all its folders).
  */
@@ -200,13 +222,13 @@ export async function scanIntoLibrary(
   directory: string,
   onProgress: (progress: ScanProgress) => void,
   inspect: (filePath: string) => Promise<ArchiveSummary>,
-  // Checked between files: an aborted scan stops after the file in hand and returns what it did.
+  // Checked between directories and files: an aborted scan stops after what is in hand and returns what it did.
   signal?: AbortSignal,
   ignoreHiddenFolders = true,
   // Called with each comic of the directory the library holds (added now or before): what makes them the
   // user's own when the folder isn't watched (ADR 0045).
   claim?: (id: string) => void,
-  listFiles: (directory: string, ignoreHiddenFolders: boolean) => Promise<string[]> = collectComicFiles,
+  listFiles: (directory: string, ignoreHiddenFolders: boolean, signal?: AbortSignal) => Promise<string[]> = collectComicFiles,
 ): Promise<ScanSummary> {
   const claimFile = (filePath: string) => {
     // Without a claim (resynchronization, watched folder), a known file costs no query for its id.
@@ -216,10 +238,10 @@ export async function scanIntoLibrary(
   };
   onProgress({ phase: 'scanning', processed: 0, total: 0, currentFile: directory });
   const walkStart = performance.now();
-  const files = await listFiles(directory, ignoreHiddenFolders);
+  const files = await listFiles(directory, ignoreHiddenFolders, signal);
   const importStart = performance.now();
 
-  const summary: ScanSummary = { added: 0, skipped: 0, failed: 0, failures: [], total: files.length, addedEntries: [], cancelled: false, walkMs: importStart - walkStart, importMs: 0, failedMs: 0 };
+  const summary: ScanSummary = { added: 0, skipped: 0, failed: 0, failures: [], total: files.length, addedEntries: [], cancelled: signal?.aborted === true, walkMs: importStart - walkStart, importMs: 0, failedMs: 0 };
 
   for (const [index, filePath] of files.entries()) {
     if (signal?.aborted) {
