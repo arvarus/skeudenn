@@ -16,6 +16,7 @@ import {
 import type { ArchiveSummary } from '../decoder/protocol';
 import type { LibraryRepository } from '../db/library-repository';
 import { ROOT_PREFIX } from '../db/path-roots';
+import { logDebug } from '../logging/debug-log';
 import { isInside } from '../path-containment';
 import { collectComicFiles, scanIntoLibrary } from './library-scanner';
 import { completeNfo, writeNfoIfMissing } from './nfo';
@@ -85,6 +86,8 @@ async function isMissing(filePath: string): Promise<boolean> {
  *
  * With `removeMissing` false (the run started at launch, ADR 0039) nothing is removed, neither inside the
  * folders nor outside (no `missing` step), and the books whose file is missing get neither `.nfo` nor cover.
+ *
+ * The debug log gets each step's duration and counts (never a path), that of a step cut short included.
  */
 export async function resyncLibrary(
   repo: LibraryRepository,
@@ -117,18 +120,32 @@ export async function resyncLibrary(
   const report = (progress: ScanProgress) => {
     if (progress.phase !== 'done') onProgress({ ...progress, step });
   };
+  // The step being timed for the debug log, and what is counted about it.
+  let timed: { label: string; since: number; details: string } | null = null;
+  const endStep = () => {
+    if (!timed) return;
+    const ms = Math.round(performance.now() - timed.since);
+    logDebug('info', 'main', `resync ${timed.label}: ${ms} ms${timed.details}${stopped() ? ' (stopped)' : ''}`);
+    timed = null;
+  };
   /** Moves to the next step and says so at once, even when the step has nothing to do. */
   const startStep = (name: ResyncStepName, total: number, folder = '') => {
     step = { index: step.index + 1, count: stepCount, name, folder };
+    // Folders are numbered, never named.
+    const label = name === 'scan' ? `scan ${step.index}/${folders.length}` : name;
+    timed = { label, since: performance.now(), details: name === 'scan' ? '' : `, books=${total}` };
     report({ phase: name === 'scan' ? 'scanning' : 'importing', processed: 0, total, currentFile: folder });
   };
 
   /** The files the walks saw. */
   const walked = new Set<string>();
   for (const folder of folders) {
+    // Ends the previous folder's step, whichever way its turn was left.
+    endStep();
     if (stopped()) break;
     startStep('scan', 0, folder);
     if (!(await isReadableDirectory(folder))) {
+      timed!.details = ', unreachable';
       summary.unreachable += 1;
       continue;
     }
@@ -138,9 +155,15 @@ export async function resyncLibrary(
     summary.failed += scanned.failed;
     summary.failures.push(...scanned.failures.slice(0, MAX_REPORTED_FAILURES - summary.failures.length));
     summary.addedEntries.push(...scanned.addedEntries);
+    timed!.details =
+      `, files=${scanned.total} added=${scanned.added} failed=${scanned.failed}` +
+      `, walk ${Math.round(scanned.walkMs)} ms, import ${Math.round(scanned.importMs)} ms` +
+      `, failed files ${Math.round(scanned.failedMs)} ms`;
     if (stopped()) break;
 
+    const secondWalk = performance.now();
     const found = new Set(await collectComicFiles(folder, ignoreHiddenFolders));
+    timed!.details += `, second walk ${Math.round(performance.now() - secondWalk)} ms`;
     for (const filePath of found) walked.add(filePath);
     if (!removeMissing) continue;
     for (const entry of repo.list()) {
@@ -153,16 +176,24 @@ export async function resyncLibrary(
       }
     }
   }
+  endStep();
 
   // Comics inside the walked folders get the `.nfo` they lack; an existing one only gets the archive's facts.
   let inFolders = stopped() ? [] : repo.list().filter((entry) => folders.some((folder) => isInside(folder, entry.path)));
   if (!removeMissing) {
     // The missing ones are still there: nothing is written beside a comic that isn't, nor is it opened.
+    const checkStart = performance.now();
+    let checked = 0;
     const present = [];
     for (const entry of inFolders) {
-      if (walked.has(entry.path) || (await stat(entry.path).then(() => true, () => false))) present.push(entry);
+      if (walked.has(entry.path)) present.push(entry);
+      else {
+        checked += 1;
+        if (await stat(entry.path).then(() => true, () => false)) present.push(entry);
+      }
     }
     inFolders = present;
+    logDebug('info', 'main', `resync presence check: ${Math.round(performance.now() - checkStart)} ms, books=${checked}`);
   }
   if (writeNfos && !stopped()) {
     startStep('nfo', inFolders.length);
@@ -172,6 +203,7 @@ export async function resyncLibrary(
       if (await writeNfoIfMissing(entry)) summary.nfoWritten += 1;
       else await completeNfo(entry);
     }
+    endStep();
   }
 
   // Same entries, after the removals above: the missing covers are extracted, one book at a time.
@@ -183,6 +215,7 @@ export async function resyncLibrary(
       report({ phase: 'importing', processed: index, total: remaining.length, currentFile: entry.path });
       if (await extractCover(entry.path).catch(() => false)) summary.coversExtracted += 1;
     }
+    endStep();
   }
 
   if (removeMissing && !stopped()) {
@@ -201,6 +234,7 @@ export async function resyncLibrary(
         summary.removedEntries.push({ id: entry.id, path: entry.path });
       }
     }
+    endStep();
   }
 
   summary.cancelled = stopped();

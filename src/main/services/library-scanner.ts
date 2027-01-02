@@ -31,6 +31,12 @@ export interface ScanSummary {
   addedEntries: { id: string; path: string }[];
   /** Stopped through the signal before the last file: `added + skipped + failed` is then below `total`. */
   cancelled: boolean;
+  /** Milliseconds spent listing the files, for the debug log. */
+  walkMs: number;
+  /** Milliseconds spent going through them, for the debug log. */
+  importMs: number;
+  /** The part of `importMs` spent on the files that failed, which are tried again by every scan. */
+  failedMs: number;
 }
 
 /**
@@ -158,9 +164,11 @@ export async function scanIntoLibrary(
     if (id) claim(id);
   };
   onProgress({ phase: 'scanning', processed: 0, total: 0, currentFile: directory });
+  const walkStart = performance.now();
   const files = await collectComicFiles(directory, ignoreHiddenFolders);
+  const importStart = performance.now();
 
-  const summary: ScanSummary = { added: 0, skipped: 0, failed: 0, failures: [], total: files.length, addedEntries: [], cancelled: false };
+  const summary: ScanSummary = { added: 0, skipped: 0, failed: 0, failures: [], total: files.length, addedEntries: [], cancelled: false, walkMs: importStart - walkStart, importMs: 0, failedMs: 0 };
 
   for (const [index, filePath] of files.entries()) {
     if (signal?.aborted) {
@@ -175,6 +183,7 @@ export async function scanIntoLibrary(
       continue;
     }
 
+    const opened = performance.now();
     try {
       const { created, id } = await registerComicFile(repo, filePath, inspect);
       if (id) claim(id);
@@ -186,6 +195,7 @@ export async function scanIntoLibrary(
       summary.added += 1;
       if (id) summary.addedEntries.push({ id, path: filePath });
     } catch (error) {
+      summary.failedMs += performance.now() - opened;
       logFileFailure('scan', filePath, error);
       summary.failed += 1;
       if (summary.failures.length < MAX_REPORTED_FAILURES) {
@@ -194,6 +204,7 @@ export async function scanIntoLibrary(
     }
   }
 
+  summary.importMs = performance.now() - importStart;
   onProgress({ phase: 'done', processed: files.length, total: files.length, currentFile: '' });
   return summary;
 }
