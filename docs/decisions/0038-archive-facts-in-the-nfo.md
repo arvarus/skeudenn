@@ -24,6 +24,7 @@ In an existing file the element is spliced in at byte level, before the root's c
 - `avg_page_width`/`avg_page_height` must now be forgotten whenever the pages change (`LibraryRepository.touch()`, `clearImageStats()`).
 - Comics that share a `.nfo`, and files that can't be extended safely, keep the slow path.
 - A resynchronization reads each `.nfo` in its folders, to complete it.
+  - Amended: only a manual one does. The run started at launch leaves the existing `.nfo` unread and only creates the missing ones, since reading them all is slow on a network share. An existing file without up-to-date facts then waits for a manual resynchronization, or for the page measure if its book isn't measured yet.
 
 ## Alternatives considered
 

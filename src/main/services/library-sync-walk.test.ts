@@ -1,5 +1,5 @@
 // The disk and database work of a resynchronization: one read per directory, and the listing reused for the sidecars.
-import { lstat, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, open, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -13,7 +13,13 @@ import { resyncLibrary } from './library-sync';
 
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();
-  return { ...actual, readdir: vi.fn(actual.readdir), lstat: vi.fn(actual.lstat) };
+  return {
+    ...actual,
+    readdir: vi.fn(actual.readdir),
+    lstat: vi.fn(actual.lstat),
+    open: vi.fn(actual.open),
+    readFile: vi.fn(actual.readFile),
+  };
 });
 
 const roots: string[] = [];
@@ -22,6 +28,8 @@ afterEach(async () => {
   setDebugSink(null);
   vi.mocked(readdir).mockClear();
   vi.mocked(lstat).mockClear();
+  vi.mocked(open).mockClear();
+  vi.mocked(readFile).mockClear();
   await Promise.all(roots.map((root) => rm(root, { recursive: true, force: true })));
   roots.length = 0;
 });
@@ -145,6 +153,42 @@ describe('createFolderWalker letter case', () => {
 });
 
 describe('resyncLibrary sidecars', () => {
+  it.each([
+    ['at launch', false],
+    ['manual', true],
+  ])('creates the missing .nfo, and reads the listed ones only in a manual run (%s)', async (_run, removeMissing) => {
+    const root = await tree(['a.cbz', 'b.cbz']);
+    const listed = path.join(root, 'a.nfo');
+    // A measured book whose .nfo lacks the facts.
+    await writeFile(path.join(root, 'a.cbz'), '12345');
+    await writeFile(listed, '<book><title>Mien</title></book>');
+    const repo = repository();
+    repo.register(path.join(root, 'a.cbz'), 'a', 10, 10, 5, { width: 100, height: 200 });
+    const lines: string[] = [];
+    setDebugSink((_level, _source, message) => lines.push(message));
+    vi.mocked(readFile).mockClear();
+
+    const summary = await resyncLibrary(
+      repo,
+      [root],
+      noProgress,
+      inspect,
+      undefined,
+      true,
+      undefined,
+      true,
+      removeMissing,
+    );
+
+    expect(summary.nfoWritten).toBe(1);
+    expect(await lstat(path.join(root, 'b.nfo'))).toBeTruthy();
+    const touched = [lstat, open, readFile].flatMap((mock) => vi.mocked(mock).mock.calls.map(([file]) => String(file)));
+    expect(touched.includes(listed)).toBe(removeMissing);
+    expect((await readFile(listed, 'utf8')).includes('<skeudenn ')).toBe(removeMissing);
+    const step = lines.find((line) => line.startsWith('resync nfo'));
+    expect(step).toContain(`rewritten=${removeMissing ? 1 : 0}`);
+  });
+
   it('neither looks for a listed .nfo nor asks for a listed cover', async () => {
     const root = await tree(['a.cbz', 'b.cbz', 'a.nfo', 'a.cover.webp']);
     const repo = repository();

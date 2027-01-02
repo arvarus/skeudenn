@@ -77,11 +77,12 @@ async function isMissing(filePath: string): Promise<boolean> {
  * is none, skipping a cloud placeholder, since reading it would download it, and says whether it made one). Comics inside the folders that have no
  * `.nfo` sidecar get one written from their library information, and the existing ones get the archive's
  * facts added or brought up to date (`completeNfo()`), unless `writeNfos` is off; no other file on disk is touched.
+ * With `removeMissing` false, an existing `.nfo` the walk listed is left alone, neither read nor completed.
  *
  * Each directory is read once per run (`createFolderWalker()`): a folder an earlier one's walk listed isn't
  * read again, but keeps its step, with the same additions and removals. The same listing tells which `.nfo`
- * and cover sidecars are there: a listed `.nfo` goes straight to `completeNfo()` and a listed cover isn't
- * asked of `extractCover`; one not listed is looked for on disk. The listing is not read again, so a file
+ * and cover sidecars are there: a listed `.nfo` goes straight to `completeNfo()` (or, with `removeMissing`
+ * false, nowhere) and a listed cover isn't asked of `extractCover`; one not listed is looked for on disk. The listing is not read again, so a file
  * added, renamed or deleted during the run may only be seen by the next one.
  *
  * Every progress carries its {@link ResyncStep} (one `scan` per folder, then `nfo`, `covers` and
@@ -93,6 +94,8 @@ async function isMissing(filePath: string): Promise<boolean> {
  *
  * With `removeMissing` false (the run started at launch, ADR 0039) nothing is removed, neither inside the
  * folders nor outside (no `missing` step), and the books whose file is missing get neither `.nfo` nor cover.
+ * Nor are the listed `.nfo` completed: reading each of them takes minutes on a network share, so that is left
+ * to a run that removes (a manual one) and to the page measure of a book not measured yet.
  *
  * The debug log gets each step's duration and counts (never a path), that of a step cut short included.
  */
@@ -209,13 +212,20 @@ export async function resyncLibrary(
   }
   if (writeNfos && !stopped()) {
     startStep('nfo', inFolders.length);
+    let rewritten = 0;
     for (const [index, entry] of inFolders.entries()) {
       if (stopped()) break;
       report({ phase: 'importing', processed: index, total: inFolders.length, currentFile: entry.path });
-      // A listed `.nfo` is there: no need to look before completing it.
-      if (!walker.sidecars.has(nfoPathFor(entry.path)) && (await writeNfoIfMissing(entry))) summary.nfoWritten += 1;
-      else await completeNfo(entry);
+      if (walker.sidecars.has(nfoPathFor(entry.path))) {
+        // The run started at launch only creates the missing ones: it doesn't read those that are there.
+        if (!removeMissing) continue;
+      } else if (await writeNfoIfMissing(entry)) {
+        summary.nfoWritten += 1;
+        continue;
+      }
+      if (await completeNfo(entry)) rewritten += 1;
     }
+    timed!.details += `, rewritten=${rewritten}`;
     endStep();
   }
 
