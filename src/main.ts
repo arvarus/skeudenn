@@ -66,6 +66,7 @@ import { createCbrConverter } from './main/services/cbr-conversion';
 import { createDeflate64Converter } from './main/services/deflate64-conversion';
 import { createPdfConverter } from './main/services/pdf-conversion';
 import { createFolderCleaner } from './main/services/folder-cleanup';
+import { createFolderMerger } from './main/services/folder-merge';
 import { createLibraryCleaner } from './main/services/library-cleanup';
 import { createLibraryOrganizer, createResynchronizer } from './main/services/library-organization';
 import { createLibraryRemover } from './main/services/library-removal';
@@ -376,6 +377,11 @@ async function runStartup(
     lock: organizer.lock,
     announce: announceMissingFiles,
   });
+  // The copies of the database are made in a worker thread (backup-worker.cjs, next to this bundle), not here.
+  const makeBackup = createBackupMaker(
+    createBackupRunner((job) => new Worker(path.join(__dirname, 'backup-worker.cjs'), { workerData: job })),
+    db,
+  );
   registerLibraryIpc({
     repo: libraryRepo,
     folders: folderRepo,
@@ -385,6 +391,17 @@ async function runStartup(
     notify: broadcastDataChange,
     imageScanner,
     organizer,
+    merger: createFolderMerger({
+      repo: libraryRepo,
+      folders: folderRepo,
+      settings: settingsRepo,
+      decoder,
+      notify: broadcastDataChange,
+      lock: organizer.lock,
+      backup: () => runBackup(makeBackup, settingsRepo, broadcastDataChange),
+      // Not in a transaction: every batch is committed by then, and the run holds the lock.
+      compact: () => db.exec('VACUUM'),
+    }),
     cleaner: createLibraryCleaner(libraryRepo, decoder, broadcastDataChange, organizer.lock),
     converter: cbrConverter,
     deflate64: createDeflate64Converter(libraryRepo, decoder, broadcastDataChange, organizer.lock),
@@ -413,11 +430,6 @@ async function runStartup(
     lock: organizer.lock,
   });
   registerComicIpc(libraryRepo, settingsRepo, decoder, broadcastDataChange, imageScanner, pickedFiles);
-  // The copies of the database are made in a worker thread (backup-worker.cjs, next to this bundle), not here.
-  const makeBackup = createBackupMaker(
-    createBackupRunner((job) => new Worker(path.join(__dirname, 'backup-worker.cjs'), { workerData: job })),
-    db,
-  );
   registerDatabaseIpc(makeBackup, settingsRepo, broadcastDataChange, () => db.isAvailable());
   // A database on a share that dropped (ADR 0042): the windows say so, and once it is back they reload what
   // they show, since a write may have failed meanwhile, and the tasks it stopped run again.

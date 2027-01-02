@@ -45,7 +45,7 @@ export interface LibraryDecoder {
 export type LibraryNotifier = (change: DataChange) => void;
 
 /** What can hold the {@link LibraryRunLock}. */
-export type LibraryRun = 'resync' | 'organize' | 'add' | 'cleanup' | 'convert' | 'folders' | 'remove' | 'data';
+export type LibraryRun = 'resync' | 'organize' | 'add' | 'cleanup' | 'convert' | 'folders' | 'remove' | 'data' | 'merge';
 
 /**
  * Lets one long run over the library files at a time (a resynchronization, adding a file or a folder,
@@ -118,6 +118,7 @@ export function createLibraryRunLock(): LibraryRunLock {
       if (holder === 'convert') return t('errors:library.convertRunning');
       if (holder === 'remove') return t('errors:library.removeRunning');
       if (holder === 'data') return t('errors:library.dataRunning');
+      if (holder === 'merge') return t('errors:library.mergeRunning');
       return holder === 'cleanup' ? t('errors:library.cleanupRunning') : t('errors:library.organizeRunning');
     },
   };

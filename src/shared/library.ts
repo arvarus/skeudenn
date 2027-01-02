@@ -547,3 +547,43 @@ export type RemoveMissingResult =
   | { status: 'ok'; removed: number; kept: number }
   | { status: 'cancelled' }
   | { status: 'error'; message: string };
+
+/** An old library folder that still has books, offered to be merged into the organized folder. */
+export interface MergeFolder {
+  /** What `library.analyzeMerge()` takes. */
+  id: string;
+  /** Where the folder is (or was), for display only. */
+  path: string;
+  /** How many books of the library, whoever sees them, are inside it and not inside the organized folder. */
+  books: number;
+}
+
+/** Result of `library.listMergeFolders()`. */
+export type MergeFoldersResult = { status: 'ok'; folders: MergeFolder[] } | { status: 'error'; message: string };
+
+/**
+ * Result of `library.analyzeMerge()`: of the folder's books, how many have one twin in the organized folder (same
+ * file name, case ignored, and same size), how many have none and how many could be several (left untouched).
+ */
+export type MergeAnalysisResult =
+  | { status: 'ok'; token: string; matched: number; unmatched: number; ambiguous: number }
+  | { status: 'error'; message: string };
+
+/** Result of `library.mergeFolder()`. */
+export type MergeFolderResult =
+  | {
+      status: 'ok';
+      /** The books merged into their twin. */
+      merged: number;
+      /** The books still in the old folder. */
+      remaining: number;
+      /** The folder is no longer watched by anyone (nothing remained in it). */
+      unwatched: boolean;
+      /** A watched folder contains the old one, so a resynchronization can still add its files back. */
+      stillWalked: boolean;
+      /** The database couldn't be compacted (the merge is done all the same). */
+      compactionFailed: boolean;
+      /** Stopped before the end. */
+      cancelled: boolean;
+    }
+  | { status: 'error'; message: string };

@@ -105,14 +105,31 @@ const CREDITS_QUERY = `
   SELECT c.library_id, c.person_id, p.first_name, p.last_name, c.role
   FROM credits c JOIN people p ON p.id = c.person_id`;
 
+/** An entry as the merge of a copied folder reads it. */
+export interface MergeFile {
+  id: string;
+  /** The file's absolute path on this machine (the stored form while its folder isn't located here). */
+  path: string;
+  /** The path as the database holds it (`root:<folder id>/…` inside a library folder). */
+  storedPath: string;
+  /** The file's size in bytes; 0 when unknown. */
+  fileSize: number;
+}
+
+/** Two entries to merge: `dropId`'s personal data moves to `keepId`, then `dropId` leaves the library. */
+export interface MergePair {
+  keepId: string;
+  dropId: string;
+}
+
 /**
  * Persists the comic library (one row per known file) to the local database, as the active user sees it.
  *
  * What a user sees follows `visibility` (ADR 0045). The methods that hand out or change entries apply it:
  * `list`, `get`, `files`, `lastOpenedPath`, `updateProgress`, `updateRating`, `updateTags`, `updateMetadata(Many)`.
  * Those about the files themselves work on the whole library, whoever sees each book: `hasPath`, `idOfPath`,
- * `paths`, `allFiles`, `unmeasured`, `updateImageStats`, `updatePath`, `adoptRoots`, `register`, `remove`
- * and `clear` (an entry a user can't see must still not be added twice, nor lose its cover).
+ * `paths`, `allFiles`, `mergeFiles`, `mergeBatch`, `unmeasured`, `updateImageStats`, `updatePath`, `adoptRoots`,
+ * `register`, `remove` and `clear` (an entry a user can't see must still not be added twice, nor lose its cover).
  */
 export class LibraryRepository {
   private readonly people: PeopleRepository;
@@ -399,10 +416,41 @@ export class LibraryRepository {
     });
   }
 
+  /** What the merge of a copied folder matches on, for every entry of the library, whoever sees it. */
+  mergeFiles(): MergeFile[] {
+    const rows = this.db.prepare('SELECT id, path, file_size FROM library').all() as unknown as {
+      id: string;
+      path: string;
+      file_size: number;
+    }[];
+    return rows.map((row) => ({ id: row.id, path: this.codec.decode(row.path), storedPath: row.path, fileSize: row.file_size }));
+  }
+
   /**
-   * Folds entry `drop` into entry `keep`, both being the same file. `keep`'s values win; what it lacks
-   * comes from `drop` (metadata, credits, a title the user locked), and nothing personal is lost: every
-   * user's progress, rating, tags and dates are combined, the reading sessions and places in the lists move.
+   * Merges (see `mergeEntries()`) the pairs of `pairs` from index `from`, in one transaction: the first one
+   * always, then the next while `more()` says so. A pair whose `keepId` or `dropId` is no longer in the
+   * library is skipped. Returns the index of the first pair left and the pairs merged; a failure rolls the
+   * whole batch back and is thrown.
+   */
+  mergeBatch(pairs: readonly MergePair[], from: number, more: () => boolean): { next: number; merged: MergePair[] } {
+    return withTransaction(this.db, () => {
+      const merged: MergePair[] = [];
+      let next = from;
+      while (next < pairs.length && (next === from || more())) {
+        const pair = pairs[next++];
+        if (pair.keepId === pair.dropId || this.idOf(pair.keepId) === null || this.idOf(pair.dropId) === null) continue;
+        this.mergeEntries(pair.keepId, pair.dropId);
+        merged.push(pair);
+      }
+      return { next, merged };
+    });
+  }
+
+  /**
+   * Folds entry `drop` into entry `keep`, both being the same book. `keep`'s values win; what it lacks
+   * comes from `drop` (metadata, credits, a title the user locked), the older date of addition is kept, and
+   * nothing personal is lost: every user's progress (kept inside `keep`'s page count), rating, tags and dates
+   * are combined, the reading sessions and places in the lists move. A list holding both keeps `keep`'s place.
    */
   private mergeEntries(keep: string, drop: string): void {
     this.db
@@ -410,6 +458,7 @@ export class LibraryRepository {
         `UPDATE library AS k SET
            title = CASE WHEN k.title_locked = 0 AND d.title_locked <> 0 THEN d.title ELSE k.title END,
            title_locked = MAX(k.title_locked, d.title_locked),
+           added_at = MIN(k.added_at, d.added_at),
            visible_to_all = MAX(k.visible_to_all, d.visible_to_all),
            series = COALESCE(k.series, d.series),
            volume = COALESCE(k.volume, d.volume),
@@ -424,6 +473,13 @@ export class LibraryRepository {
       this.db.prepare('UPDATE credits SET library_id = ? WHERE library_id = ?').run(keep, drop);
     }
     this.mergeUserBooks(keep, drop);
+    // The two entries may not have the same page count.
+    this.db
+      .prepare(
+        `UPDATE user_books SET current_page = MIN(current_page, (SELECT MAX(page_count - 1, 0) FROM library WHERE id = ?))
+         WHERE library_id = ?`,
+      )
+      .run(keep, keep);
     this.db.prepare('UPDATE OR IGNORE reading_list_items SET library_id = ? WHERE library_id = ?').run(keep, drop);
     this.db.prepare('UPDATE reading_sessions SET library_id = ? WHERE library_id = ?').run(keep, drop);
     this.remove(drop);

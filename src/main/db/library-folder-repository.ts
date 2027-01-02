@@ -11,10 +11,18 @@ import { PathRoots, ROOT_PREFIX } from './path-roots';
 import { FIRST_USER_ID } from './schema';
 import type { Database } from './connection';
 import type { FolderSettingCodec } from './settings-repository';
+import { withTransaction } from './transaction';
 
 interface FolderRow {
   id: string;
   path: string;
+}
+
+/** A library folder as the merge of a copied folder sees it. */
+export interface FolderRecord {
+  id: string;
+  /** Where it is on this machine, or the path it had when added while it isn't located here. */
+  location: string;
 }
 
 /** The id of the organized folder every user shares, when one is chosen. */
@@ -119,6 +127,30 @@ export class LibraryFolderRepository implements FolderSettingCodec {
     return this.rows()
       .filter((row) => (watched.has(row.id) || row.id === shared) && this.roots.get(row.id) === undefined)
       .map((row) => (row.id === shared ? { ...row, shared: true } : row));
+  }
+
+  /** Every folder the database records, watched or not, in the order they were added. */
+  records(): FolderRecord[] {
+    return this.rows().map((row) => ({ id: row.id, location: this.roots.get(row.id) ?? row.path }));
+  }
+
+  /** The id of the organized folder every user shares, when one is chosen. */
+  organizedId(): string | undefined {
+    return sharedFolderId(this.db);
+  }
+
+  /** The ids of the folders at least one user watches. */
+  watchedIds(): string[] {
+    const rows = this.db.prepare('SELECT DISTINCT folder_id FROM user_library_folders').all() as { folder_id: string }[];
+    return rows.map((row) => row.folder_id);
+  }
+
+  /** Stops watching these folders for every user. The folder records are kept (see `remove()`). */
+  unwatchForEveryone(ids: readonly string[]): void {
+    withTransaction(this.db, () => {
+      const unwatch = this.db.prepare('DELETE FROM user_library_folders WHERE folder_id = ?');
+      for (const id of ids) unwatch.run(id);
+    });
   }
 
   /** Says where an unlinked folder is on this machine. False when `id` is not a known folder. */

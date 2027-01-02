@@ -9,6 +9,7 @@ import type { ConvertDeflate64Result, Deflate64CountResult, OrganizeResult, Resy
 import { deferred, scanProgressChannel } from '@/test/runs';
 import { renderWithSkeudenn, type FakeSkeudenn } from '@/test/skeudenn';
 import { Deflate64Dialog } from './deflate64-dialog';
+import { MergeFolderDialog } from './merge-folder-dialog';
 import { ResyncDialog } from './resync-dialog';
 import { EmptyDeletedDialog, OrganizeAllDialog } from './simple-run-dialogs';
 
@@ -293,5 +294,42 @@ describe('a run sent to the background', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Déplacer' }));
     await waitFor(() => expect(organize).toHaveBeenCalledWith('abc'));
     expect(await screen.findByText(/2 déplacées dans le dossier organisé/)).toBeTruthy();
+  });
+});
+
+describe('MergeFolderDialog', () => {
+  it('analyzes the chosen folder, then merges what was analyzed and reports', async () => {
+    const analyzeMerge = vi.fn(async () => ({ status: 'ok' as const, token: 't1', matched: 2, unmatched: 1, ambiguous: 0 }));
+    const mergeFolder = vi.fn(async () => ({
+      status: 'ok' as const,
+      merged: 2,
+      remaining: 1,
+      unwatched: false,
+      stillWalked: false,
+      compactionFailed: false,
+      cancelled: false,
+    }));
+    open(<MergeFolderDialog onClose={vi.fn()} />, {
+      listMergeFolders: vi.fn(async () => ({ status: 'ok' as const, folders: [{ id: 'f1', path: '/old', books: 3 }] })),
+      analyzeMerge,
+      mergeFolder,
+    });
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Analyser' }));
+    expect(analyzeMerge).toHaveBeenCalledWith('f1');
+    expect(await screen.findByText(/2 livres ont une seule copie/)).toBeTruthy();
+    expect(screen.getByText(/1 livre n’a pas de copie/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Fusionner' }));
+    expect(mergeFolder).toHaveBeenCalledWith('t1');
+    expect(await screen.findByText('2 livres fusionnés')).toBeTruthy();
+    expect(screen.getByText(/1 livre reste dans l’ancien dossier/)).toBeTruthy();
+  });
+
+  it('shows why the folders can’t be listed', async () => {
+    open(<MergeFolderDialog onClose={vi.fn()} />, {
+      listMergeFolders: vi.fn(async () => ({ status: 'error' as const, message: 'Organisation désactivée.' })),
+    });
+    expect(await screen.findByText('Organisation désactivée.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Analyser' })).toBeNull();
   });
 });
