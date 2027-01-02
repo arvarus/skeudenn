@@ -281,7 +281,7 @@ describe('resyncLibrary debug log', () => {
 
     const steps = lines.filter((line) => line.startsWith('resync '));
     expect(steps).toEqual([
-      'resync scan 1/2: N ms, files=2 added=1 failed=1, walk N ms, import N ms, failed files N ms, second walk N ms',
+      'resync scan 1/2: N ms, files=2 added=1 failed=1, walk N ms, import N ms, failed files N ms',
       'resync scan 2/2: N ms, unreachable',
       'resync nfo: N ms, books=1',
       'resync covers: N ms, books=1',

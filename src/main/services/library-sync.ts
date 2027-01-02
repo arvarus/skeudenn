@@ -18,8 +18,9 @@ import type { LibraryRepository } from '../db/library-repository';
 import { ROOT_PREFIX } from '../db/path-roots';
 import { logDebug } from '../logging/debug-log';
 import { isInside } from '../path-containment';
-import { collectComicFiles, scanIntoLibrary } from './library-scanner';
-import { completeNfo, writeNfoIfMissing } from './nfo';
+import { coverSidecarPath } from './cover-sidecar';
+import { createFolderWalker, scanIntoLibrary } from './library-scanner';
+import { completeNfo, nfoPathFor, writeNfoIfMissing } from './nfo';
 
 /** What `resyncLibrary` did. */
 export interface ResyncSummary {
@@ -76,6 +77,12 @@ async function isMissing(filePath: string): Promise<boolean> {
  * is none, skipping a cloud placeholder, since reading it would download it, and says whether it made one). Comics inside the folders that have no
  * `.nfo` sidecar get one written from their library information, and the existing ones get the archive's
  * facts added or brought up to date (`completeNfo()`), unless `writeNfos` is off; no other file on disk is touched.
+ *
+ * Each directory is read once per run (`createFolderWalker()`): a folder an earlier one's walk listed isn't
+ * read again, but keeps its step, with the same additions and removals. The same listing tells which `.nfo`
+ * and cover sidecars are there: a listed `.nfo` goes straight to `completeNfo()` and a listed cover isn't
+ * asked of `extractCover`; one not listed is looked for on disk. The listing is not read again, so a file
+ * added, renamed or deleted during the run may only be seen by the next one.
  *
  * Every progress carries its {@link ResyncStep} (one `scan` per folder, then `nfo`, `covers` and
  * `missing`), so the bar that fills once per step can say which one it is. An aborted `signal` stops
@@ -137,6 +144,7 @@ export async function resyncLibrary(
     report({ phase: name === 'scan' ? 'scanning' : 'importing', processed: 0, total, currentFile: folder });
   };
 
+  const walker = createFolderWalker(ignoreHiddenFolders);
   /** The files the walks saw. */
   const walked = new Set<string>();
   for (const folder of folders) {
@@ -150,20 +158,24 @@ export async function resyncLibrary(
       continue;
     }
 
-    const scanned = await scanIntoLibrary(repo, folder, report, inspect, signal, ignoreHiddenFolders);
+    const found = new Set<string>();
+    let covered = false;
+    const scanned = await scanIntoLibrary(repo, folder, report, inspect, signal, ignoreHiddenFolders, undefined, async () => {
+      const walk = await walker.walk(folder);
+      covered = walk.covered;
+      for (const filePath of walk.files) found.add(filePath);
+      return walk.files;
+    });
     summary.added += scanned.added;
     summary.failed += scanned.failed;
     summary.failures.push(...scanned.failures.slice(0, MAX_REPORTED_FAILURES - summary.failures.length));
     summary.addedEntries.push(...scanned.addedEntries);
     timed!.details =
       `, files=${scanned.total} added=${scanned.added} failed=${scanned.failed}` +
-      `, walk ${Math.round(scanned.walkMs)} ms, import ${Math.round(scanned.importMs)} ms` +
+      `, walk ${Math.round(scanned.walkMs)} ms${covered ? ' (already covered)' : ''}, import ${Math.round(scanned.importMs)} ms` +
       `, failed files ${Math.round(scanned.failedMs)} ms`;
     if (stopped()) break;
 
-    const secondWalk = performance.now();
-    const found = new Set(await collectComicFiles(folder, ignoreHiddenFolders));
-    timed!.details += `, second walk ${Math.round(performance.now() - secondWalk)} ms`;
     for (const filePath of found) walked.add(filePath);
     if (!removeMissing) continue;
     for (const entry of repo.list()) {
@@ -200,7 +212,8 @@ export async function resyncLibrary(
     for (const [index, entry] of inFolders.entries()) {
       if (stopped()) break;
       report({ phase: 'importing', processed: index, total: inFolders.length, currentFile: entry.path });
-      if (await writeNfoIfMissing(entry)) summary.nfoWritten += 1;
+      // A listed `.nfo` is there: no need to look before completing it.
+      if (!walker.sidecars.has(nfoPathFor(entry.path)) && (await writeNfoIfMissing(entry))) summary.nfoWritten += 1;
       else await completeNfo(entry);
     }
     endStep();
@@ -213,6 +226,8 @@ export async function resyncLibrary(
     for (const [index, entry] of remaining.entries()) {
       if (stopped()) break;
       report({ phase: 'importing', processed: index, total: remaining.length, currentFile: entry.path });
+      // A listed sidecar is a cover: nothing to ask.
+      if (walker.sidecars.has(coverSidecarPath(entry.path))) continue;
       if (await extractCover(entry.path).catch(() => false)) summary.coversExtracted += 1;
     }
     endStep();
