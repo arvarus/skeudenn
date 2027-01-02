@@ -404,6 +404,8 @@ export interface UnlinkedFolder {
   id: string;
   /** The path it had where it was added, to recognize it. */
   path: string;
+  /** The organized folder every user shares: it can be located here, not forgotten. */
+  shared?: boolean;
 }
 
 /**

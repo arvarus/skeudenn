@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { LibraryFolderRepository } from './library-folder-repository';
 import { PathRoots } from './path-roots';
 import { migrate } from './schema';
+import { SettingsRepository } from './settings-repository';
 
 /** A POSIX-style absolute path as an absolute path of this platform (`C:\comics` on Windows). */
 const abs = (posixPath: string): string => path.resolve(posixPath);
@@ -143,5 +144,61 @@ describe('LibraryFolderRepository roots', () => {
     repo.add(abs('/comics'));
     expect(repo.removeById('unknown')).toBe(false);
     expect(repo.list()).toEqual([abs('/comics')]);
+  });
+});
+
+describe('the shared organized folder', () => {
+  function machines() {
+    const db = new DatabaseSync(':memory:');
+    migrate(db);
+    let active = 'anna';
+    const user = () => active;
+    const machine = () => {
+      const folders = new LibraryFolderRepository(db, new PathRoots(), user);
+      return { folders, settings: new SettingsRepository(db, user, folders) };
+    };
+    return { db, here: machine(), there: machine(), switchTo: (id: string) => (active = id) };
+  }
+
+  it('is the same for every user, stored as a folder id and read as a path here', () => {
+    const { db, here, switchTo } = machines();
+    here.settings.set('libraryOrganizationFolder', abs('/home/anna/comics'));
+    switchTo('ben');
+
+    expect(here.settings.getAll().libraryOrganizationFolder).toBe(abs('/home/anna/comics'));
+    const stored = db.prepare("SELECT value FROM settings WHERE key = 'libraryOrganizationFolder'").get() as { value: string };
+    expect(stored.value).toMatch(/^"root:[0-9a-f-]+"$/);
+    // Recording it watches it for nobody: the picker does that.
+    expect(here.folders.list()).toEqual([]);
+  });
+
+  it('is offered to every user to locate on another machine, then read where it was found', () => {
+    const { here, there, switchTo } = machines();
+    here.settings.set('libraryOrganizationFolder', abs('/home/anna/comics'));
+    here.folders.add(abs('/home/anna/comics'));
+    switchTo('ben');
+
+    // Not found there yet: the path it was chosen at, and an entry to locate it.
+    expect(there.settings.getAll().libraryOrganizationFolder).toBe(abs('/home/anna/comics'));
+    const [folder] = there.folders.unlinked();
+    expect(folder).toMatchObject({ path: abs('/home/anna/comics'), shared: true });
+
+    there.folders.relink(folder.id, abs('/mnt/nas/comics'));
+
+    expect(there.folders.unlinked()).toEqual([]);
+    expect(there.settings.getAll().libraryOrganizationFolder).toBe(abs('/mnt/nas/comics'));
+    expect(here.settings.getAll().libraryOrganizationFolder).toBe(abs('/home/anna/comics'));
+  });
+
+  it('reuses the folder already known at that place', () => {
+    const { db, here } = machines();
+    here.folders.add(abs('/comics'));
+    here.settings.set('libraryOrganizationFolder', abs('/comics'));
+
+    expect(db.prepare('SELECT COUNT(*) AS n FROM library_folders').get()).toEqual({ n: 1 });
+  });
+
+  it('is empty until one is chosen', () => {
+    expect(machines().here.settings.getAll().libraryOrganizationFolder).toBe('');
   });
 });

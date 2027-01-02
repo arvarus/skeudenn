@@ -1,6 +1,6 @@
 # 0022. Watched folders per user, and settings split in two groups
 
-- **Status:** Accepted
+- **Status:** Accepted (the organized folder is shared again, see [0043](./0043-shared-organized-folder-stored-as-a-library-folder.md))
 - **Date:** 2026-10-19
 
 ## Context

@@ -291,7 +291,7 @@ async function runStartup(step: StepRunner, pickedFiles: PickedFiles, quitting: 
       logDebug('error', 'main', `could not put the library paths in order: ${describeError(error)}`);
     }
   });
-  const settingsRepo = new SettingsRepository(db, activeUser);
+  const settingsRepo = new SettingsRepository(db, activeUser, folderRepo);
   const settings = await step('read settings', () => settingsRepo.getAll());
   const readingListRepo = new ReadingListRepository(db, activeUser);
   const achievementRepo = new AchievementRepository(db, activeUser);

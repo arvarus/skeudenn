@@ -14,12 +14,32 @@ import {
 import { DEFAULT_USER_ID } from '../../shared/users';
 import type { Database } from './connection';
 
+/**
+ * How `libraryOrganizationFolder` is kept: the database may be shared between machines, so it stores
+ * which library folder it is, not where this machine has it (ADR 0043). `LibraryFolderRepository` does it.
+ */
+export interface FolderSettingCodec {
+  /** The form to store for the folder at `folderPath` on this machine. */
+  encodeFolder(folderPath: string): string;
+  /** The path, on this machine, of a stored folder. */
+  decodeFolder(stored: string): string;
+}
+
+const IDENTITY_FOLDERS: FolderSettingCodec = {
+  encodeFolder: (folderPath) => folderPath,
+  decodeFolder: (stored) => stored,
+};
+
 /** Persists application settings (key/value, JSON-encoded) to the local database. */
 export class SettingsRepository {
-  /** `userId` says whose settings are read and written (the active user, in the app). */
+  /**
+   * `userId` says whose settings are read and written (the active user, in the app); `folders` how the
+   * organized folder is stored (as it is by default, for the tests).
+   */
   constructor(
     private readonly db: Database,
     private readonly userId: () => string = () => DEFAULT_USER_ID,
+    private readonly folders: FolderSettingCodec = IDENTITY_FOLDERS,
   ) {}
 
   /**
@@ -48,11 +68,13 @@ export class SettingsRepository {
     };
     apply(shared, true);
     apply(personal, false);
+    settings.libraryOrganizationFolder = this.folders.decodeFolder(settings.libraryOrganizationFolder);
     return settings;
   }
 
   /** Stores one setting (JSON-encoded), replacing any previous value. */
   set(key: keyof AppSettings, value: unknown): void {
+    if (key === 'libraryOrganizationFolder' && typeof value === 'string') value = this.folders.encodeFolder(value);
     if (isSharedSetting(key)) {
       this.db
         .prepare(

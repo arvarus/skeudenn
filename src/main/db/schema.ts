@@ -4,6 +4,7 @@
  * same `migrate()` the app runs at startup instead of a hand-maintained copy of the tables.
  * @module
  */
+import { randomUUID } from 'node:crypto';
 import { userInfo } from 'node:os';
 import type { DatabaseSync } from 'node:sqlite';
 
@@ -269,7 +270,64 @@ const MIGRATIONS: Migration[] = [
       `);
     },
   },
+  {
+    // The organized folder becomes common to every user (it was personal): the one of the user active
+    // last who has one. It is stored as a library folder's id (`root:<id>`, ADR 0043), since the
+    // database may be shared between machines. The other users' former folders stay ordinary watched
+    // folders of theirs. No file and no book is touched.
+    version: 11,
+    run: (db) => shareOrganizedFolder(db),
+  },
 ];
+
+/** Migration 11. */
+function shareOrganizedFolder(db: DatabaseSync): void {
+  const parse = (value: string | undefined): unknown => {
+    try {
+      return value === undefined ? undefined : JSON.parse(value);
+    } catch {
+      return undefined;
+    }
+  };
+  const mode = parse(
+    (db.prepare("SELECT value FROM settings WHERE key = 'libraryOrganization'").get() as { value: string } | undefined)?.value,
+  );
+  // With the organization on, a user's organized folder was walked whether or not they still watched it.
+  const walked = mode === 'ask' || mode === 'always';
+  // In the order `UserRepository.activeId()` picks the user the app reopens on.
+  const chosen = db
+    .prepare(
+      `SELECT u.id, s.value FROM users u
+       JOIN user_settings s ON s.user_id = u.id AND s.key = 'libraryOrganizationFolder'
+       ORDER BY u.last_active_at DESC, u.created_at`,
+    )
+    .all() as { id: string; value: string }[];
+  const folderId = (folder: string): string => {
+    const known = db.prepare('SELECT id FROM library_folders WHERE path = ? ORDER BY added_at LIMIT 1').get(folder) as
+      | { id: string }
+      | undefined;
+    if (known) return known.id;
+    const id = randomUUID();
+    db.prepare('INSERT INTO library_folders (id, path, added_at) VALUES (?, ?, ?)').run(id, folder, new Date().toISOString());
+    return id;
+  };
+
+  // A row left from the time the folder was shared before (up to version 8) is stale.
+  db.exec("DELETE FROM settings WHERE key = 'libraryOrganizationFolder'");
+  let shared = false;
+  for (const row of chosen) {
+    const folder = parse(row.value);
+    if (typeof folder !== 'string' || folder === '') continue;
+    const id = folderId(folder);
+    if (!shared) {
+      db.prepare("INSERT INTO settings (key, value) VALUES ('libraryOrganizationFolder', ?)").run(JSON.stringify(`root:${id}`));
+      shared = true;
+    } else if (walked) {
+      db.prepare('INSERT OR IGNORE INTO user_library_folders (user_id, folder_id) VALUES (?, ?)').run(row.id, id);
+    }
+  }
+  db.exec("DELETE FROM user_settings WHERE key = 'libraryOrganizationFolder'");
+}
 
 /** The name of the OS session, which makes the first user's nickname; a generic one when it can't be read. */
 function osNickname(): string {

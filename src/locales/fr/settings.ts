@@ -106,7 +106,7 @@ const settings: Translation<typeof en> = {
     organizationAlways: 'Toujours les déplacer',
     organizationFolder: 'Dossier organisé',
     organizationNoFolder: 'Aucun dossier choisi.',
-    organizationFolderHint: 'Où vos BD ajoutées sont déplacées quand l’organisation de la bibliothèque est active. Chaque utilisateur choisit son propre dossier ; l’arborescence se règle dans Paramètres › Organisation.',
+    organizationFolderHint: 'Où vos BD ajoutées sont déplacées quand l’organisation de la bibliothèque est active. Il est commun à tous les utilisateurs ; l’arborescence se règle dans Paramètres › Organisation.',
     organizationFolderIs: 'Dossier organisé : {{folder}}',
     organizationFolderNone: 'Aucun dossier organisé choisi : choisissez-le dans Paramètres › Bibliothèque.',
     organizationChoose: 'Choisir…',

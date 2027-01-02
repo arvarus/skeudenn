@@ -102,16 +102,19 @@ function LibrarySettingsPage() {
                   <Button variant="outline" size="sm" onClick={() => void relinkFolder(folder.id)}>
                     {t('relinkFolder')}
                   </Button>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    title={t('removeUnlinkedFolder')}
-                    aria-label={t('removeUnlinkedFolder')}
-                    disabled={resyncing}
-                    onClick={() => void removeUnlinkedFolder(folder.id)}
-                  >
-                    <FolderX />
-                  </Button>
+                  {/* The shared organized folder stays listed whatever this user watches: there is nothing to forget. */}
+                  {!folder.shared && (
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      title={t('removeUnlinkedFolder')}
+                      aria-label={t('removeUnlinkedFolder')}
+                      disabled={resyncing}
+                      onClick={() => void removeUnlinkedFolder(folder.id)}
+                    >
+                      <FolderX />
+                    </Button>
+                  )}
                 </div>
               </li>
             ))}

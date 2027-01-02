@@ -115,7 +115,7 @@ describe('versioned migrations', () => {
     const db = new DatabaseSync(':memory:');
     migrate(db);
 
-    expect(userVersion(db)).toBe(10);
+    expect(userVersion(db)).toBe(11);
     expect(indexNames(db)).toEqual(INDEXES);
   });
 
@@ -127,7 +127,7 @@ describe('versioned migrations', () => {
 
     migrate(db);
 
-    expect(userVersion(db)).toBe(10);
+    expect(userVersion(db)).toBe(11);
     expect(indexNames(db)).toEqual(INDEXES);
     expect(db.prepare('SELECT value FROM settings').get()).toEqual({ value: '"dark"' });
   });
@@ -139,7 +139,7 @@ describe('versioned migrations', () => {
 
     migrate(db);
 
-    expect(userVersion(db)).toBe(10);
+    expect(userVersion(db)).toBe(11);
     expect(columnNames(db, 'library')).toContain('finished_at');
     expect(columnNames(db, 'reading_sessions')).toEqual(['id', 'library_id', 'day', 'seconds', 'user_id']);
   });
@@ -151,7 +151,7 @@ describe('versioned migrations', () => {
 
     migrate(db);
 
-    expect(userVersion(db)).toBe(10);
+    expect(userVersion(db)).toBe(11);
     expect(columnNames(db, 'achievements')).toEqual(['id', 'unlocked_at']);
   });
 
@@ -257,6 +257,83 @@ describe('versioned migrations', () => {
       { user_id: 'default', key: 'googleBooksEnabled', value: 'false' },
     ]);
     expect(db.prepare('SELECT key FROM settings').all()).toEqual([{ key: 'libraryOrganization' }]);
+  });
+
+  /** A version-10 database: users (by last activity) with their own organized folder, and one already known library folder. */
+  function beforeSharedFolder(mode: string): DatabaseSync {
+    const db = new DatabaseSync(':memory:');
+    migrate(db);
+    db.exec(`
+      UPDATE users SET last_active_at = '2024-01-01';
+      INSERT INTO users (id, nickname, created_at, last_active_at) VALUES
+        ('bob', 'Bob', '2024-01-01', '2024-06-01'), ('carl', 'Carl', '2024-01-01', '2024-09-01');
+      INSERT INTO settings (key, value) VALUES
+        ('libraryOrganization', '"${mode}"'), ('libraryOrganizationFolder', '"/stale"');
+      INSERT INTO user_settings (user_id, key, value) VALUES
+        ('default', 'libraryOrganizationFolder', '"/comics/alice"'),
+        ('bob', 'libraryOrganizationFolder', '"/comics/bob"'),
+        ('carl', 'libraryOrganizationFolder', '""'),
+        ('bob', 'theme', '"dark"');
+      INSERT INTO library_folders (id, path, added_at) VALUES ('alice', '/comics/alice', '2024-01-01');
+      INSERT INTO library (id, path, title, page_count, added_at, last_opened_at)
+        VALUES ('a', 'root:alice/a.cbz', 'A', 10, '2024-01-01', '2024-01-01');
+      PRAGMA user_version = 10;
+    `);
+    return db;
+  }
+
+  const sharedFolder = (db: DatabaseSync) =>
+    db
+      .prepare(
+        `SELECT f.path, f.id FROM settings s JOIN library_folders f ON s.value = '"root:' || f.id || '"'
+         WHERE s.key = 'libraryOrganizationFolder'`,
+      )
+      .get() as { path: string; id: string } | undefined;
+
+  it('shares the organized folder of the most recently active user who has one (version 11)', () => {
+    const db = beforeSharedFolder('ask');
+
+    migrate(db);
+
+    // Carl was active last but has none: Bob's.
+    expect(sharedFolder(db)?.path).toBe('/comics/bob');
+    // Alice's stays a folder of hers, watched, under the id its books are stored with.
+    expect(db.prepare('SELECT user_id, folder_id FROM user_library_folders').all()).toEqual([
+      { user_id: 'default', folder_id: 'alice' },
+    ]);
+    expect(db.prepare('SELECT COUNT(*) AS n FROM library_folders').get()).toEqual({ n: 2 });
+    expect(db.prepare('SELECT user_id, key FROM user_settings').all()).toEqual([{ user_id: 'bob', key: 'theme' }]);
+    expect(db.prepare('SELECT path FROM library').get()).toEqual({ path: 'root:alice/a.cbz' });
+  });
+
+  it('records a former organized folder that was no library folder yet (version 11)', () => {
+    const db = beforeSharedFolder('always');
+    db.exec('DELETE FROM library_folders');
+
+    migrate(db);
+
+    const alice = db.prepare("SELECT id FROM library_folders WHERE path = '/comics/alice'").get() as { id: string };
+    expect(db.prepare('SELECT user_id, folder_id FROM user_library_folders').all()).toEqual([
+      { user_id: 'default', folder_id: alice.id },
+    ]);
+  });
+
+  it('watches nothing more while the organization is off (version 11)', () => {
+    const db = beforeSharedFolder('off');
+
+    migrate(db);
+
+    expect(sharedFolder(db)?.path).toBe('/comics/bob');
+    expect(db.prepare('SELECT * FROM user_library_folders').all()).toEqual([]);
+  });
+
+  it('shares no folder, and drops a stale shared value, when nobody has one (version 11)', () => {
+    const db = beforeSharedFolder('ask');
+    db.exec("DELETE FROM user_settings WHERE key = 'libraryOrganizationFolder'");
+
+    migrate(db);
+
+    expect(db.prepare("SELECT * FROM settings WHERE key = 'libraryOrganizationFolder'").all()).toEqual([]);
   });
 
   it('leaves a database from a newer release alone', () => {
