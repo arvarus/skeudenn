@@ -50,6 +50,7 @@ An ADR records one structural decision: the context, what was decided, and what 
 | [0044](./0044-recover-from-an-unreachable-database-at-startup.md) | A database that can't be opened at start-up offers a way out | Accepted |
 | [0045](./0045-each-user-sees-the-shared-books-and-their-own.md) | Each user sees the shared books and their own | Accepted |
 | [0046](./0046-merge-a-copied-folder-into-the-organized-folder.md) | Merging a copied folder into the organized folder | Accepted |
+| [0047](./0047-compact-the-database-once-after-a-migration.md) | The database is compacted once after a migration that frees much of it | Accepted |
 
 These first four ADRs were written after the fact, from the code and its comments, then checked by the maintainer.
 

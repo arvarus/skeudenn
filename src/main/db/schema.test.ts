@@ -1,5 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { BUSY_TIMEOUT_MS, PAGE_CACHE_KIB, configureConnection, migrate } from './schema';
 
@@ -149,8 +149,102 @@ describe('migration 12 (which books each user sees)', () => {
   });
 });
 
+describe('migration 13 (a smaller credits table)', () => {
+  /** A database as the release before left it: a `credits` table with a rowid and its index by person. */
+  function beforeRebuild(): DatabaseSync {
+    const db = new DatabaseSync(':memory:');
+    migrate(db);
+    db.exec(`
+      DROP TABLE credits;
+      CREATE TABLE credits (
+        library_id TEXT NOT NULL REFERENCES library (id) ON DELETE CASCADE,
+        person_id TEXT NOT NULL REFERENCES people (id),
+        role TEXT NOT NULL,
+        position INTEGER NOT NULL,
+        PRIMARY KEY (library_id, person_id, role)
+      );
+      CREATE INDEX idx_credits_person_id ON credits (person_id);
+      INSERT INTO library (id, path, title, page_count, added_at, last_opened_at) VALUES
+        ('a', '/a.cbz', 'A', 1, '1', '1'), ('b', '/b.cbz', 'B', 1, '1', '1');
+      INSERT INTO people (id, first_name, last_name) VALUES ('p1', 'Jean', 'Van Hamme'), ('p2', 'William', 'Vance');
+      INSERT INTO credits VALUES
+        ('b', 'p2', 'artist', 0), ('a', 'p1', 'writer', 0), ('a', 'p2', 'artist', 1), ('a', 'p1', 'artist', 2);
+      PRAGMA user_version = 12;
+    `);
+    return db;
+  }
+  const credits = (db: DatabaseSync) =>
+    db.prepare('SELECT library_id, person_id, role, position FROM credits ORDER BY library_id, position').all();
+  const schema = (db: DatabaseSync) =>
+    db.prepare('SELECT type, name, tbl_name, sql FROM sqlite_master ORDER BY type, name').all();
+
+  it('keeps every credit, its role and its position', () => {
+    const db = beforeRebuild();
+    const before = credits(db);
+
+    migrate(db);
+
+    expect(before).toHaveLength(4);
+    expect(credits(db)).toEqual(before);
+    expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+  });
+
+  it('gives an upgraded database the schema of a fresh one', () => {
+    const upgraded = beforeRebuild();
+    const fresh = new DatabaseSync(':memory:');
+
+    migrate(upgraded);
+    migrate(fresh);
+
+    expect(schema(upgraded)).toEqual(schema(fresh));
+    expect(schema(upgraded).find((row) => row.name === 'credits')?.sql).toContain('WITHOUT ROWID');
+    // No index at all: the primary key is the table itself, and nothing looks credits up by person.
+    expect(schema(upgraded).filter((row) => row.tbl_name === 'credits')).toHaveLength(1);
+  });
+
+  it('leaves behind the credits of a missing book or person, which enforced foreign keys would refuse', () => {
+    const db = beforeRebuild();
+    expect(db.prepare('PRAGMA foreign_keys').get()).toEqual({ foreign_keys: 1 });
+    const before = credits(db);
+    db.exec(`
+      PRAGMA foreign_keys = OFF;
+      INSERT INTO credits VALUES ('gone', 'p1', 'writer', 0), ('a', 'nobody', 'writer', 3);
+      PRAGMA foreign_keys = ON;
+    `);
+
+    migrate(db);
+
+    expect(credits(db)).toEqual(before);
+  });
+
+  // The plan rather than a duration: looking `credits` up by its key for every pair of a book and a person took
+  // 16 s on a real library, and the planner chooses so without any row in the tables.
+  it('copies the credits by reading them once', () => {
+    const exec = vi.spyOn(DatabaseSync.prototype, 'exec');
+    migrate(beforeRebuild());
+    const statements = exec.mock.calls.flatMap(([sql]) => sql.split(';'));
+    exec.mockRestore();
+    const statement = (start: string) => statements.find((sql) => sql.trim().startsWith(start)) ?? '';
+    const db = beforeRebuild();
+    db.exec(statement('CREATE TABLE credits_v13'));
+
+    const plan = db.prepare(`EXPLAIN QUERY PLAN ${statement('INSERT INTO credits_v13')}`).all() as { detail: string }[];
+
+    expect(plan.map((step) => step.detail).filter((detail) => /^(SCAN|SEARCH) credits/.test(detail))).toEqual([
+      'SCAN credits',
+    ]);
+  });
+
+  it('says to compact an upgraded database once, and never a fresh one', () => {
+    const upgraded = beforeRebuild();
+
+    expect(migrate(upgraded)).toBe(true);
+    expect(migrate(upgraded)).toBe(false);
+    expect(migrate(new DatabaseSync(':memory:'))).toBe(false);
+  });
+});
+
 const INDEXES = [
-  'idx_credits_person_id',
   'idx_reading_lists_user_id',
   'idx_reading_sessions_day',
   'idx_reading_sessions_user_day',
@@ -168,7 +262,7 @@ describe('versioned migrations', () => {
     const db = new DatabaseSync(':memory:');
     migrate(db);
 
-    expect(userVersion(db)).toBe(12);
+    expect(userVersion(db)).toBe(13);
     expect(indexNames(db)).toEqual(INDEXES);
   });
 
@@ -176,11 +270,11 @@ describe('versioned migrations', () => {
     const db = new DatabaseSync(':memory:');
     migrate(db);
     db.exec("INSERT INTO settings VALUES ('theme', '\"dark\"')");
-    db.exec('DROP INDEX idx_credits_person_id; DROP INDEX idx_reading_sessions_day; PRAGMA user_version = 0');
+    db.exec('DROP INDEX idx_reading_sessions_day; PRAGMA user_version = 0');
 
     migrate(db);
 
-    expect(userVersion(db)).toBe(12);
+    expect(userVersion(db)).toBe(13);
     expect(indexNames(db)).toEqual(INDEXES);
     expect(db.prepare('SELECT value FROM settings').get()).toEqual({ value: '"dark"' });
   });
@@ -192,7 +286,7 @@ describe('versioned migrations', () => {
 
     migrate(db);
 
-    expect(userVersion(db)).toBe(12);
+    expect(userVersion(db)).toBe(13);
     expect(columnNames(db, 'library')).toContain('finished_at');
     expect(columnNames(db, 'reading_sessions')).toEqual(['id', 'library_id', 'day', 'seconds', 'user_id']);
   });
@@ -204,7 +298,7 @@ describe('versioned migrations', () => {
 
     migrate(db);
 
-    expect(userVersion(db)).toBe(12);
+    expect(userVersion(db)).toBe(13);
     expect(columnNames(db, 'achievements')).toEqual(['id', 'unlocked_at']);
   });
 
