@@ -113,9 +113,9 @@ export interface ComicApi {
 
 /** The library and its per-entry fields, as `window.skeudenn.library`. */
 export interface LibraryApi {
-  /** Every library entry, most recently opened first. */
+  /** Every library entry the active user sees (ADR 0045), most recently opened first. */
   list(): Promise<LibraryEntry[]>;
-  /** Opens a native file picker, then adds the chosen comic to the library without opening it; an unreadable file resolves to an error result rather than rejecting. The library organization then moves it, or offers to (`organization`). */
+  /** Opens a native file picker, then adds the chosen comic to the library without opening it (one another user added is shown to the active user, not added twice); an unreadable file resolves to an error result rather than rejecting. The library organization then moves it, or offers to (`organization`). */
   addFile(): Promise<AddFileResult>;
   /** First step of adding folders: opens a native directory picker (several folders can be chosen) and keeps the answer in the main process, which never lets the renderer name a path. Resolves with a single-use `token` and the `folders` to show in the confirmation (those picked, minus repeats and any folder inside another picked one; their paths are for display only), or `cancelled`. */
   pickFolders(): Promise<PickFoldersResult>;
@@ -159,13 +159,17 @@ export interface LibraryApi {
   cleanFolders(): Promise<CleanFoldersResult>;
   /** The folders added with `addFolders` (when watched), which `resync` walks again, in the order they were added. */
   listFolders(): Promise<string[]>;
-  /** Forgets one of those folders (a path returned by `listFolders`); its comics stay in the library. */
+  /** How many books the active user would no longer see after `removeFolder(folder)`. Books shown for another reason (the shared organized folder, another watched folder, added on their own…) aren't counted. */
+  countFolderBooks(folder: string): Promise<number>;
+  /** Forgets one of those folders (a path returned by `listFolders`); its comics stay in the database, hidden from the active user unless another rule shows them. */
   removeFolder(folder: string): Promise<void>;
   /** The library folders that have no path on this machine yet (the library was made on another one), those the active user watches and the shared organized folder: their comics are listed but their files can't be found until `relinkFolder`. */
   listUnlinkedFolders(): Promise<UnlinkedFolder[]>;
   /** Opens a native directory picker to say where an unlinked folder (an `id` returned by `listUnlinkedFolders`) is on this machine; the comics stored relative to it are found again. */
   relinkFolder(id: string): Promise<RelinkFolderResult>;
-  /** Stops listing an unlinked folder (an `id` returned by `listUnlinkedFolders`) for the active user: nothing is deleted, its comics stay in the library and the folder is kept (they are stored relative to it, and other users may watch it). Resolves to false when the user wasn't watching that folder. */
+  /** How many books the active user would no longer see after `removeUnlinkedFolder(id)`, counted like `countFolderBooks`. */
+  countUnlinkedFolderBooks(id: string): Promise<number>;
+  /** Stops listing an unlinked folder (an `id` returned by `listUnlinkedFolders`) for the active user: nothing is deleted, its comics stay in the database, hidden from the active user unless another rule shows them, and the folder is kept (they are stored relative to it, and other users may watch it). Resolves to false when the user wasn't watching that folder. */
   removeUnlinkedFolder(id: string): Promise<boolean>;
   /** Walks the remembered folders (and the organized folder, when the organization is on) again: new comics are added (then moved or offered by the organization, a comic dropped in the organized folder being moved into place), and comics whose file no longer exists are removed from the library (with their progress, rating, tags and reading-list places; the files on disk are never touched). A folder that can't be read is skipped and counted as `unreachable`. Comics of those folders without a `.nfo` get one written from their library information (an existing one is never overwritten), counted as `nfoWritten`, and the missing cover thumbnails of those comics are extracted, counted as `coversExtracted`. Stores the date as the `lastResyncAt` setting. Reports through `onScanProgress`, each progress carrying its `step`; an error result when one is already running. A run stopped by `cancelResync` resolves with `cancelled`: what it did stays, but the date isn't stored and nothing is organized. */
   resync(): Promise<ResyncResult>;
@@ -279,7 +283,7 @@ export interface DataApi {
   export(): Promise<ExportResult>;
   /** Opens a native file picker and merges the chosen JSON export into the local database. */
   import(): Promise<ImportResult>;
-  /** Empties the library (entries, credits, people) and deletes every reading list and cover thumbnail; the comic files and the settings are left untouched. A failure comes back as an error result. */
+  /** Empties the library (every entry, whoever sees it, credits, people) and deletes every reading list and cover thumbnail; the comic files and the settings are left untouched. A failure comes back as an error result. */
   clearLibrary(): Promise<ClearLibraryResult>;
   /** Deletes the cover thumbnails kept in the application's cache folder (they are made again on demand); the library, the settings and the covers beside the comics are left untouched. A failure comes back as an error result. */
   clearCache(): Promise<ClearCacheResult>;
@@ -433,9 +437,11 @@ const api: SkeudennApi = {
     imageScanStatus: () => ipcRenderer.invoke('library:image-scan-status'),
     onImageScanProgress: (listener) => subscribe<ImageScanProgress>('library:image-scan-progress', listener),
     listFolders: () => ipcRenderer.invoke('library:list-folders'),
+    countFolderBooks: (folder) => ipcRenderer.invoke('library:count-folder-books', folder),
     removeFolder: (folder) => ipcRenderer.invoke('library:remove-folder', folder),
     listUnlinkedFolders: () => ipcRenderer.invoke('library:list-unlinked-folders'),
     relinkFolder: (id) => ipcRenderer.invoke('library:relink-folder', id),
+    countUnlinkedFolderBooks: (id) => ipcRenderer.invoke('library:count-unlinked-folder-books', id),
     removeUnlinkedFolder: (id) => ipcRenderer.invoke('library:remove-unlinked-folder', id),
     resync: () => ipcRenderer.invoke('library:resync'),
     cancelResync: () => ipcRenderer.invoke('library:cancel-resync'),

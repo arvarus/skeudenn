@@ -74,15 +74,27 @@ const settings: Translation<typeof en> = {
     ignoreHiddenFoldersHint:
       'Activé par défaut. Les dossiers dont le nom commence par un point (.cache, .git, .Trash…) sont ignorés, à toute profondeur, lors de l’ajout de dossiers et de la resynchronisation. Désactivez-le pour lire aussi les bandes dessinées qu’ils contiennent. Les livres déjà dans la bibliothèque ne sont pas retirés quand vous le réactivez, et le dossier .deletedBySkeudenn est toujours ignoré.',
     removeFolder: 'Oublier ce dossier',
+    forgetTitle: 'Oublier ce dossier ?',
+    forgetAction: 'Oublier',
+    forgetMessage_one:
+      '{{count}} livre va disparaître de votre bibliothèque. Rien n’est supprimé, ni sur le disque ni dans vos données (progression, note, étiquettes, listes de lecture) : ajoutez à nouveau le dossier pour le retrouver.',
+    forgetMessage_other:
+      '{{count}} livres vont disparaître de votre bibliothèque. Rien n’est supprimé, ni sur le disque ni dans vos données (progression, note, étiquettes, listes de lecture) : ajoutez à nouveau le dossier pour les retrouver.',
     atStartup: 'Au démarrage',
     checkMissingFiles: 'Rechercher les fichiers manquants au démarrage',
     checkMissingFilesHint:
       'Activé par défaut. Le retrait de la bibliothèque des livres dont le fichier est manquant vous est proposé ; rien n’est retiré sans votre confirmation.',
     unlinkedFolders: 'Dossiers à localiser',
     unlinkedHint:
-      'La bibliothèque enregistre ses BD relativement à leur dossier, pour pouvoir s’ouvrir depuis un autre ordinateur ou un autre chemin. Ces dossiers ont été ajoutés ailleurs : indiquez où se trouve chacun sur cet ordinateur pour ouvrir ses BD, ou retirez de la liste un dossier dont vous n’avez plus besoin (ses BD restent dans la bibliothèque).',
+      'La bibliothèque enregistre ses BD relativement à leur dossier, pour pouvoir s’ouvrir depuis un autre ordinateur ou un autre chemin. Ces dossiers ont été ajoutés ailleurs : indiquez où se trouve chacun sur cet ordinateur pour ouvrir ses BD, ou retirez de la liste un dossier dont vous n’avez plus besoin (rien n’est supprimé, mais ses BD sont masquées de votre bibliothèque si vous ne les voyez pas autrement).',
     relinkFolder: 'Localiser ce dossier…',
     removeUnlinkedFolder: 'Retirer ce dossier de la liste',
+    removeUnlinkedTitle: 'Retirer ce dossier de la liste ?',
+    removeUnlinkedAction: 'Retirer',
+    removeUnlinkedMessage_one:
+      '{{count}} livre va disparaître de votre bibliothèque. Rien n’est supprimé, ni sur le disque ni dans vos données (progression, note, étiquettes, listes de lecture) : ajoutez à nouveau le dossier, au même chemin, pour le retrouver.',
+    removeUnlinkedMessage_other:
+      '{{count}} livres vont disparaître de votre bibliothèque. Rien n’est supprimé, ni sur le disque ni dans vos données (progression, note, étiquettes, listes de lecture) : ajoutez à nouveau le dossier, au même chemin, pour les retrouver.',
     resync: 'Resynchronisation',
     resyncHint: 'Ajoute les nouvelles BD trouvées dans vos dossiers (Paramètres › Bibliothèque) et retire de la bibliothèque celles dont le fichier n’existe plus, y compris les fichiers ajoutés un par un (avec leur progression, note, étiquettes et place dans les listes de lecture). Les fichiers de BD ne sont jamais touchés (un fichier .nfo manquant est écrit à côté de chaque BD), et un dossier ou répertoire illisible (disque débranché) est ignoré. La resynchronisation au démarrage ne fait qu’ajouter des BD : elle n’en retire aucune (voir Paramètres › Bibliothèque pour les fichiers manquants).',
     resyncRunning: 'Resynchronisation…',
@@ -275,14 +287,14 @@ const settings: Translation<typeof en> = {
     cacheButton: 'Effacer le cache',
     cacheCleared: 'Cache effacé.',
     clear: 'Effacer la bibliothèque',
-    clearHint: 'Retire toutes les BD de la bibliothèque (progression, notes, étiquettes, infos et auteurs) et supprime les listes de lecture et les miniatures. Les fichiers BD sur le disque et les paramètres ne sont pas touchés. Exporte tes données avant si tu veux pouvoir les restaurer.',
+    clearHint: 'Retire toutes les BD de la bibliothèque, pour tous les utilisateurs et y compris celles que tu ne vois pas (progression, notes, étiquettes, infos et auteurs) et supprime les listes de lecture et les miniatures. Les fichiers BD sur le disque et les paramètres ne sont pas touchés. Exporte tes données avant si tu veux pouvoir les restaurer ; un export ne contient pas les BD que tu ne vois pas : pour les garder, fais une sauvegarde de la base.',
     clearButton: 'Effacer la bibliothèque…',
     cleared_one: 'Bibliothèque effacée : {{entries}} BD et {{count}} liste de lecture retirées.',
     cleared_other: 'Bibliothèque effacée : {{entries}} BD et {{count}} listes de lecture retirées.',
     clearConfirmTitle: 'Effacer la bibliothèque ?',
     clearConfirmDescription: 'Cette action est irréversible.',
-    clearConfirm_one: '{{entries}} BD et {{count}} liste de lecture seront retirées, avec leur progression, leurs notes, leurs étiquettes et leurs infos. Les fichiers BD restent sur le disque.',
-    clearConfirm_other: '{{entries}} BD et {{count}} listes de lecture seront retirées, avec leur progression, leurs notes, leurs étiquettes et leurs infos. Les fichiers BD restent sur le disque.',
+    clearConfirm_one: '{{entries}} BD et {{count}} liste de lecture seront retirées, avec leur progression, leurs notes, leurs étiquettes et leurs infos, ainsi que les BD que seuls d’autres utilisateurs voient, qu’un export ne contient pas (une sauvegarde de la base, si). Les fichiers BD restent sur le disque.',
+    clearConfirm_other: '{{entries}} BD et {{count}} listes de lecture seront retirées, avec leur progression, leurs notes, leurs étiquettes et leurs infos, ainsi que les BD que seuls d’autres utilisateurs voient, qu’un export ne contient pas (une sauvegarde de la base, si). Les fichiers BD restent sur le disque.',
     clearAction: 'Effacer',
   },
   home: {

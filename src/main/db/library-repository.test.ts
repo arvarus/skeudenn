@@ -437,6 +437,7 @@ describe('LibraryRepository: paths relative to a library folder', () => {
           tags: '["Lu","x"]',
           finished_at: '2026-02-15',
           last_opened_at: '2026-04-01',
+          added: 0,
         },
         {
           user_id: 'other',
@@ -446,6 +447,7 @@ describe('LibraryRepository: paths relative to a library folder', () => {
           tags: '[]',
           finished_at: null,
           last_opened_at: '2026-02-02',
+          added: 0,
         },
       ]);
     });

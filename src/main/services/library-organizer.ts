@@ -374,7 +374,8 @@ async function removeEmptyFolders(root: string, folder: string): Promise<void> {
 function repointEntries(repo: LibraryRepository, from: string, to: string, exceptId: string): MovedEntry[] {
   const prefix = foldCase(from);
   const moved: MovedEntry[] = [];
-  for (const entry of repo.list()) {
+  // Every book under the folder moves with it, whoever sees it.
+  for (const entry of repo.allFiles()) {
     const rest = entry.path.slice(from.length);
     if (!rest.startsWith(path.sep) || foldCase(entry.path.slice(0, from.length)) !== prefix) continue;
     const next = to + rest;

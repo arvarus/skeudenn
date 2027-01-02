@@ -4,10 +4,12 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { FolderBookVisibility } from '../db/book-visibility';
 import { LibraryRepository } from '../db/library-repository';
+import { IDENTITY_PATHS, PathRoots } from '../db/path-roots';
 import { migrate } from '../db/schema';
 import { isSupportedComicFile } from '../../shared/comic';
-import { collectComicFiles, registerComicFile, scanIntoLibrary } from './library-scanner';
+import { addComicFile, collectComicFiles, registerComicFile, scanIntoLibrary } from './library-scanner';
 
 const roots: string[] = [];
 
@@ -276,5 +278,24 @@ describe('registerComicFile', () => {
     expect(inspect).toHaveBeenCalledOnce();
     expect(entry).toMatchObject({ pageCount: 10, fileCount: 11, avgPageWidth: null });
     expect(repo.unmeasured()).toHaveLength(1);
+  });
+});
+
+describe('addComicFile', () => {
+  it('registers a new comic as the user’s own, and claims without duplicating one they did not see', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'skeudenn-add-file-'));
+    const file = path.join(root, 'a.cbz');
+    await writeFile(file, '');
+    const db = new DatabaseSync(':memory:');
+    migrate(db);
+    const library = new LibraryRepository(db, () => 'default', IDENTITY_PATHS, new FolderBookVisibility(db, new PathRoots()));
+    const inspect = async () => ({ pageCount: 3, fileCount: 3 });
+
+    const first = await addComicFile(library, file, inspect, 'default');
+    expect(first).toMatchObject({ status: 'added', createdId: expect.any(String) });
+    expect(await addComicFile(library, file, inspect, 'default')).toEqual({ status: 'exists' });
+    expect(await addComicFile(library, file, inspect, 'other')).toEqual({ status: 'added', createdId: null });
+    expect(library.paths()).toHaveLength(1);
+    await rm(root, { recursive: true, force: true });
   });
 });

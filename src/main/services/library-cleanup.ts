@@ -205,6 +205,7 @@ export function createLibraryCleaner(
         const result = { cleaned: 0, filesRemoved: 0, bytesFreed: 0, failed: 0 };
         const failures: ScanFailure[] = [];
         const upserted = [];
+        const library = repo.pinned();
         let processed = books.length;
         for (const [index, book] of books.entries()) {
           // Checked between two books only: `cleanArchive` replaces the original once the new archive is checked.
@@ -219,7 +220,7 @@ export function createLibraryCleaner(
             const before = (await stat(book.path)).size;
             const { fileCount } = await decoder.cleanArchive(book.path, names);
             const after = (await stat(book.path)).size;
-            const entry = repo.updateFileStats(book.id, fileCount, after);
+            const entry = library.updateFileStats(book.id, fileCount, after);
             if (entry) upserted.push(entry);
             result.cleaned++;
             result.filesRemoved += names.length;
@@ -230,7 +231,10 @@ export function createLibraryCleaner(
           }
         }
         progress(onProgress, 'done', processed, books.length, '');
-        if (upserted.length > 0) notify({ scope: 'library', upserted });
+        // Switched meanwhile, the entries carry another user's progress: the views load their own.
+        if (upserted.length > 0) {
+          notify(repo.currentUser() === library.currentUser() ? { scope: 'library', upserted } : { scope: 'library' });
+        }
         // A stop asked during the last book came too late to leave anything out.
         return { status: 'ok', ...result, failures, cancelled: processed < books.length };
       } finally {

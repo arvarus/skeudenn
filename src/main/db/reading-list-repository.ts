@@ -13,6 +13,7 @@ import {
   type ReadingListResult,
 } from '../../shared/reading-list';
 import { DEFAULT_USER_ID } from '../../shared/users';
+import { EVERY_BOOK, type BookVisibility } from './book-visibility';
 import { withTransaction } from './transaction';
 import type { Database } from './connection';
 
@@ -33,13 +34,28 @@ const notFound = (): ReadingListResult => ({ status: 'error', message: t('errors
 /**
  * Persists the reading lists: named, ordered piles of library entries. Changes that can be
  * refused (full list, empty name, unknown list) resolve to a `ReadingListResult` error.
+ *
+ * A list is read as the user sees it: the books hidden from them (ADR 0045) are left out but keep their
+ * places, which every write preserves, and they still count towards `MAX_READING_LIST_SIZE`.
  */
 export class ReadingListRepository {
   /** `userId` says whose lists these are (the active user, in the app): each user has their own. */
   constructor(
     private readonly db: Database,
     private readonly userId: () => string = () => DEFAULT_USER_ID,
+    private readonly visibility: BookVisibility = EVERY_BOOK,
   ) {}
+
+  /** The joins and condition that keep the items (`i`) whose book the user sees, with their parameters. */
+  private visibleItems(): { joins: string; where: string; params: [string, ...string[]] } {
+    const { sql, params } = this.visibility.condition(this.userId());
+    return {
+      joins: `LEFT JOIN library l ON l.id = i.library_id
+              LEFT JOIN user_books ub ON ub.library_id = i.library_id AND ub.user_id = ?`,
+      where: sql,
+      params: [this.userId(), ...params],
+    };
+  }
 
   /** Every list of the user, in the order they gave them (new lists last). */
   list(): ReadingList[] {
@@ -47,12 +63,15 @@ export class ReadingListRepository {
       .prepare('SELECT * FROM reading_lists WHERE user_id = ? ORDER BY position, created_at, name')
       .all(this.userId()) as unknown as ReadingListRow[];
     const items = new Map<string, string[]>();
+    const visible = this.visibleItems();
+    const [userId, ...params] = visible.params;
     const itemRows = this.db
       .prepare(
         `SELECT i.list_id, i.library_id FROM reading_list_items i
-         JOIN reading_lists r ON r.id = i.list_id WHERE r.user_id = ? ORDER BY i.list_id, i.position`,
+         JOIN reading_lists r ON r.id = i.list_id ${visible.joins}
+         WHERE r.user_id = ? AND ${visible.where} ORDER BY i.list_id, i.position`,
       )
-      .all(this.userId()) as unknown as { list_id: string; library_id: string }[];
+      .all(userId, this.userId(), ...params) as unknown as { list_id: string; library_id: string }[];
     for (const row of itemRows) {
       const ids = items.get(row.list_id) ?? [];
       ids.push(row.library_id);
@@ -73,9 +92,36 @@ export class ReadingListRepository {
     const row = this.db.prepare('SELECT * FROM reading_lists WHERE id = ? AND user_id = ?').get(id, this.userId()) as
       | ReadingListRow
       | undefined;
-    return row ? { id: row.id, name: row.name, createdAt: row.created_at, entryIds: this.entryIdsOf(id) } : null;
+    return row ? { id: row.id, name: row.name, createdAt: row.created_at, entryIds: this.visibleEntryIdsOf(id) } : null;
   }
 
+  /** The books of the list the user sees, in order. */
+  private visibleEntryIdsOf(id: string): string[] {
+    const visible = this.visibleItems();
+    const [userId, ...params] = visible.params;
+    const rows = this.db
+      .prepare(
+        `SELECT i.library_id FROM reading_list_items i ${visible.joins}
+         WHERE i.list_id = ? AND ${visible.where} ORDER BY i.position`,
+      )
+      .all(userId, id, ...params) as unknown as { library_id: string }[];
+    return rows.map((row) => row.library_id);
+  }
+
+  /** Whether the book is in the library and the user sees it. */
+  private isBookVisible(libraryId: string): boolean {
+    const { sql, params } = this.visibility.condition(this.userId());
+    return (
+      this.db
+        .prepare(
+          `SELECT 1 FROM library l LEFT JOIN user_books ub ON ub.library_id = l.id AND ub.user_id = ?
+           WHERE l.id = ? AND ${sql}`,
+        )
+        .get(this.userId(), libraryId, ...params) !== undefined
+    );
+  }
+
+  /** Every book of the list, hidden ones included. */
   private entryIdsOf(id: string): string[] {
     const rows = this.db
       .prepare('SELECT library_id FROM reading_list_items WHERE list_id = ? ORDER BY position')
@@ -152,13 +198,13 @@ export class ReadingListRepository {
     if (list.entryIds.includes(libraryId)) {
       return { status: 'ok', list };
     }
-    if (list.entryIds.length >= MAX_READING_LIST_SIZE) {
+    if (this.entryIdsOf(id).length >= MAX_READING_LIST_SIZE) {
       return {
         status: 'error',
         message: t('errors:readingLists.full', { name: list.name, max: MAX_READING_LIST_SIZE }),
       };
     }
-    if (this.db.prepare('SELECT 1 FROM library WHERE id = ?').get(libraryId) === undefined) {
+    if (!this.isBookVisible(libraryId)) {
       return { status: 'error', message: t('errors:readingLists.entryGone') };
     }
     // After the last position rather than at `length`: removing a book from the library leaves a gap.
@@ -182,13 +228,12 @@ export class ReadingListRepository {
     if (!list) {
       return { status: 'error', message: t('errors:readingLists.notFound') };
     }
-    const present = new Set(list.entryIds);
-    const exists = this.db.prepare('SELECT 1 FROM library WHERE id = ?');
+    const present = new Set(this.entryIdsOf(id));
     const counts = { added: 0, alreadyIn: 0, overLimit: 0, missing: 0 };
     const toAdd: string[] = [];
     for (const libraryId of new Set(libraryIds)) {
       if (present.has(libraryId)) counts.alreadyIn++;
-      else if (exists.get(libraryId) === undefined) counts.missing++;
+      else if (!this.isBookVisible(libraryId)) counts.missing++;
       else if (present.size + toAdd.length >= MAX_READING_LIST_SIZE) counts.overLimit++;
       else toAdd.push(libraryId);
     }
@@ -227,7 +272,12 @@ export class ReadingListRepository {
     if (!isSameSet(entryIds, current)) {
       return { status: 'error', message: t('errors:readingLists.listChanged') };
     }
-    this.writePositions(id, entryIds);
+    // The hidden books stay where they were: the new order fills the places of the visible ones.
+    let next = 0;
+    this.writePositions(
+      id,
+      this.entryIdsOf(id).map((entry) => (current.has(entry) ? entryIds[next++] : entry)),
+    );
     return this.ok(id);
   }
 
@@ -251,8 +301,16 @@ export class ReadingListRepository {
     } else {
       this.insert(list.id, list.name, list.createdAt);
     }
+    // A snapshot says nothing of the books this user doesn't see: they stay where they are, even past the limit.
+    const visible = new Set(this.visibleEntryIdsOf(list.id));
+    const before = this.entryIdsOf(list.id);
+    const hidden = new Set(before.filter((entry) => !visible.has(entry)));
+    const entries = [...new Set(list.entryIds)].slice(0, MAX_READING_LIST_SIZE).filter((entry) => !hidden.has(entry));
+    before.forEach((entry, index) => {
+      if (hidden.has(entry)) entries.splice(index, 0, entry);
+    });
     this.db.prepare('DELETE FROM reading_list_items WHERE list_id = ?').run(list.id);
-    this.writePositions(list.id, [...new Set(list.entryIds)].slice(0, MAX_READING_LIST_SIZE));
+    this.writePositions(list.id, entries);
     return exists ? 'updated' : 'created';
   }
 

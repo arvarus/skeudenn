@@ -125,6 +125,37 @@ describe('createMissingFilesCheck', () => {
     expect(check.take()).toBeNull();
   });
 
+  it('keeps for their owner the books the current user does not see', async () => {
+    const root = await tree([]);
+    const db = new DatabaseSync(':memory:');
+    migrate(db);
+    let user = 'default';
+    // The second user sees only the shared book.
+    const repo = new LibraryRepository(db, () => user, undefined, {
+      condition: (id) => ({ sql: 'instr(l.path, ?) > 0', params: [id === 'default' ? '' : 'shared'] }),
+    });
+    for (const name of ['shared.cbz', 'mine.cbz']) repo.register(path.join(root, name), name, 10, 10, 0);
+    const check = createMissingFilesCheck({
+      repo,
+      decoder: { removeThumbnail: async () => undefined },
+      notify: vi.fn(),
+      lock: createLibraryRunLock(),
+      announce: vi.fn(),
+    });
+    await check.check();
+
+    user = 'other';
+    const theirs = check.take();
+    expect(theirs?.books.map((book) => book.title)).toEqual(['shared.cbz']);
+    expect(check.take()).toBeNull();
+
+    user = 'default';
+    const mine = check.take();
+    expect(mine?.books.map((book) => book.title)).toEqual(['mine.cbz']);
+    const removed = await check.remove(mine?.token ?? '', mine?.books.map((book) => book.id) ?? []);
+    expect(removed).toMatchObject({ status: 'ok', removed: 1 });
+  });
+
   it('says nothing when every file is there', async () => {
     const { check, announce } = await setup(['here.cbz'], []);
     await check.check();

@@ -198,7 +198,8 @@ export function createPdfConverter(
           await copySidecar(coverSidecarPath(from), coverSidecarPath(to));
           await copySidecar(nfoPathFor(from), nfoPathFor(to));
           await decoder.thumbnail(to).catch(() => undefined);
-          notify({ scope: 'library', upserted: [added] });
+          // Not when the user switched meanwhile to one who doesn't see it.
+          if (repo.get(added.id)) notify({ scope: 'library', upserted: [added] });
           return { status: 'ok', pageCount: result.pageCount };
         }
 

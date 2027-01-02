@@ -3,10 +3,12 @@ import { FolderOpen, FolderX } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { useConfirm } from '@/components/confirm-dialog';
 import { SettingCheckbox } from '@/components/setting-checkbox';
 import { SettingsSection } from '@/components/settings-section';
 import { Button } from '@/components/ui/button';
 import { useSettings } from '@/hooks/use-settings';
+import { confirmForgetFolder } from '@/lib/forget-folder';
 import { isOrganizationOn } from '@/lib/settings-nav';
 import type { ScanProgress, UnlinkedFolder } from '@/shared/library';
 
@@ -22,6 +24,7 @@ function LibrarySettingsPage() {
   const [unlinked, setUnlinked] = useState<UnlinkedFolder[]>([]);
   const [progress, setProgress] = useState<ScanProgress | null>(null);
   const [status, setStatus] = useState<{ message: string; error?: boolean } | null>(null);
+  const { confirm, dialog } = useConfirm();
   // A resynchronization or an organization is running (started here, elsewhere or at launch).
   const resyncing = progress !== null;
 
@@ -52,6 +55,8 @@ function LibrarySettingsPage() {
   };
 
   const removeUnlinkedFolder = async (id: string) => {
+    const count = await window.skeudenn.library.countUnlinkedFolderBooks(id);
+    if (!(await confirmForgetFolder('unlinked', count, confirm))) return;
     await window.skeudenn.library.removeUnlinkedFolder(id);
     loadUnlinked();
   };
@@ -60,6 +65,8 @@ function LibrarySettingsPage() {
   useEffect(() => window.skeudenn.library.onScanProgress((p) => setProgress(p.phase === 'done' ? null : p)), []);
 
   const removeFolder = async (folder: string) => {
+    const count = await window.skeudenn.library.countFolderBooks(folder);
+    if (!(await confirmForgetFolder('watched', count, confirm))) return;
     await window.skeudenn.library.removeFolder(folder);
     setFolders((list) => list?.filter((f) => f !== folder) ?? list);
   };
@@ -168,6 +175,8 @@ function LibrarySettingsPage() {
         </div>
       </SettingsSection>
       )}
+
+      {dialog}
     </>
   );
 }

@@ -17,6 +17,20 @@ interface FolderRow {
   path: string;
 }
 
+/** The id of the organized folder every user shares, when one is chosen. */
+export function sharedFolderId(db: Database): string | undefined {
+  const row = db.prepare("SELECT value FROM settings WHERE key = 'libraryOrganizationFolder'").get() as
+    | { value: string }
+    | undefined;
+  let stored: unknown;
+  try {
+    stored = row === undefined ? undefined : JSON.parse(row.value);
+  } catch {
+    return undefined;
+  }
+  return typeof stored === 'string' && stored.startsWith(ROOT_PREFIX) ? stored.slice(ROOT_PREFIX.length) : undefined;
+}
+
 function samePath(a: string, b: string): boolean {
   return path.resolve(a) === path.resolve(b);
 }
@@ -87,20 +101,6 @@ export class LibraryFolderRepository implements FolderSettingCodec {
     });
   }
 
-  /** The id of the organized folder every user shares, when one is chosen. */
-  private sharedId(): string | undefined {
-    const row = this.db.prepare("SELECT value FROM settings WHERE key = 'libraryOrganizationFolder'").get() as
-      | { value: string }
-      | undefined;
-    let stored: unknown;
-    try {
-      stored = row === undefined ? undefined : JSON.parse(row.value);
-    } catch {
-      return undefined;
-    }
-    return typeof stored === 'string' && stored.startsWith(ROOT_PREFIX) ? stored.slice(ROOT_PREFIX.length) : undefined;
-  }
-
   /**
    * The folders with no path on this machine that the active user watches, and the shared organized
    * folder (marked `shared`) whoever watches it, in the order they were added. Scoped like `list()`: a
@@ -115,7 +115,7 @@ export class LibraryFolderRepository implements FolderSettingCodec {
           .all(this.userId()) as { folder_id: string }[]
       ).map((row) => row.folder_id),
     );
-    const shared = this.sharedId();
+    const shared = sharedFolderId(this.db);
     return this.rows()
       .filter((row) => (watched.has(row.id) || row.id === shared) && this.roots.get(row.id) === undefined)
       .map((row) => (row.id === shared ? { ...row, shared: true } : row));
@@ -128,9 +128,9 @@ export class LibraryFolderRepository implements FolderSettingCodec {
     return true;
   }
 
-  /** Remembers a folder and watches it for the active user; one that is already known is only watched again. */
-  add(folderPath: string): void {
-    this.watch(this.record(folderPath));
+  /** Remembers a folder and watches it for `userId` (the active user by default); one that is already known is only watched again. */
+  add(folderPath: string, userId = this.userId()): void {
+    this.watch(this.record(folderPath), userId);
   }
 
   /** The stored form of the organized folder: `root:<folder id>`, recording the folder when it is new. */
@@ -168,31 +168,34 @@ export class LibraryFolderRepository implements FolderSettingCodec {
     return id;
   }
 
-  private watch(folderId: string): void {
+  private watch(folderId: string, userId: string): void {
     this.db
       .prepare('INSERT OR IGNORE INTO user_library_folders (user_id, folder_id) VALUES (?, ?)')
-      .run(this.userId(), folderId);
+      .run(userId, folderId);
   }
 
   /**
-   * Stops watching a folder for the active user. Its comics stay in the library, and the folder itself
+   * Stops watching a folder for the active user. Its comics stay in the database, hidden from this user unless
+   * another rule shows them (see `BookVisibility`), and the folder itself
    * is kept since their stored paths are relative to it (and other users may watch it).
    */
   remove(folderPath: string): void {
-    for (const row of this.rows()) {
+    for (const id of this.idsAt(folderPath)) this.removeById(id);
+  }
+
+  /** The ids of the folders located at `folderPath` on this machine: those `remove()` stops watching. */
+  idsAt(folderPath: string): string[] {
+    return this.rows().flatMap((row) => {
       const here = this.roots.get(row.id);
-      if (here !== undefined && samePath(here, folderPath)) {
-        this.db
-          .prepare('DELETE FROM user_library_folders WHERE user_id = ? AND folder_id = ?')
-          .run(this.userId(), row.id);
-      }
-    }
+      return here !== undefined && samePath(here, folderPath) ? [row.id] : [];
+    });
   }
 
   /**
    * Stops watching a folder for the active user, by its id (the way `relink()` names one, since an
-   * unlinked folder has no path here). Like `remove()`, the folder record and its comics stay: stored
-   * paths are relative to it and other users may watch it. False when the user wasn't watching `id`
+   * unlinked folder has no path here). Like `remove()`, it hides the comics from this user unless another
+   * rule shows them, and keeps them and the folder record: stored paths are relative to it and other users may
+   * watch it. False when the user wasn't watching `id`
    * (unknown folder, or already forgotten).
    */
   removeById(id: string): boolean {

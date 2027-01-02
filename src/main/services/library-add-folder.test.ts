@@ -5,6 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ScanProgress } from '../../shared/library';
+import { FolderBookVisibility } from '../db/book-visibility';
 import { LibraryFolderRepository } from '../db/library-folder-repository';
 import { LibraryRepository } from '../db/library-repository';
 import { PathRoots } from '../db/path-roots';
@@ -58,6 +59,39 @@ describe('addFolderToLibrary', () => {
       organizer: { afterAdd, lock: createLibraryRunLock() },
       activeUser: () => 'default',
     };
+  });
+
+  describe('a folder another user already added', () => {
+    let other: LibraryRepository;
+    let roots: PathRoots;
+    let root: string;
+    const userRepo = (userId: string, roots: PathRoots) =>
+      new LibraryRepository(db, () => userId, roots, new FolderBookVisibility(db, roots));
+
+    beforeEach(async () => {
+      roots = new PathRoots();
+      repo = userRepo('default', roots);
+      other = userRepo('other', roots);
+      folders = new LibraryFolderRepository(db, roots);
+      root = await folderWith(['a.cbz']);
+      await addFolderToLibrary({ ...deps, repo, folders }, [root], WATCH, () => undefined);
+      expect(other.list()).toEqual([]);
+    });
+
+    it.each([WATCH, NO_WATCH])('becomes visible to the one who adds it, with no duplicate (%o)', async (options) => {
+      const theirs = new LibraryFolderRepository(db, roots, () => 'other');
+      const result = await addFolderToLibrary(
+        { ...deps, repo: other, folders: theirs, activeUser: () => 'other' },
+        [root],
+        options,
+        () => undefined,
+      );
+
+      expect(result).toMatchObject({ status: 'ok', added: 0, skipped: 1 });
+      expect(other.list()).toHaveLength(1);
+      expect(repo.list()).toHaveLength(1);
+      expect(other.paths()).toHaveLength(1);
+    });
   });
 
   it('adds the comics, organizes them and announces them', async () => {
@@ -174,7 +208,7 @@ describe('addFolderToLibrary', () => {
       expect(result).toMatchObject({ status: 'ok', folders: 1, added: 2, skipped: 0, total: 2 });
       expect(inspect).toHaveBeenCalledTimes(2);
       expect(add).toHaveBeenCalledTimes(1);
-      expect(add).toHaveBeenCalledWith(parent);
+      expect(add).toHaveBeenCalledWith(parent, 'default');
     });
 
     it('remembers the folder the picked ones share as the last scan folder', async () => {

@@ -50,19 +50,20 @@ export function createDeflate64Converter(
   notify: LibraryNotifier,
   lock: LibraryRunLock,
 ): Deflate64Converter {
-  /** What the last `count()` found, used once by the next `convert()`. */
-  let found: { id: string; path: string }[] | null = null;
+  /** What the last `count()` found and for whom, used once by the next `convert()` of that user. */
+  let found: { userId: string; books: { id: string; path: string }[] } | null = null;
 
   /**
    * The library's CBZ that use Deflate64 (`id` and path), or null when `signal` stopped the check before the end.
    * Cloud placeholders are skipped: reading them would download them.
    */
   const find = async (
+    library: LibraryRepository,
     onProgress: (progress: ScanProgress) => void,
     signal: AbortSignal,
   ): Promise<{ id: string; path: string }[] | null> => {
     const books: { id: string; path: string }[] = [];
-    const cbz = repo.list().filter((entry) => comicFormat(entry.path) === 'CBZ');
+    const cbz = library.list().filter((entry) => comicFormat(entry.path) === 'CBZ');
     for (const [index, entry] of cbz.entries()) {
       if (signal.aborted) return null;
       onProgress({ phase: 'importing', processed: index, total: cbz.length, currentFile: entry.path });
@@ -77,8 +78,10 @@ export function createDeflate64Converter(
       const signal = lock.tryStart('convert');
       if (!signal) return { status: 'error', message: lock.busyMessage() };
       try {
-        found = await find(onProgress, signal);
-        return found === null ? { status: 'cancelled' } : { status: 'ok', count: found.length };
+        const library = repo.pinned();
+        const books = await find(library, onProgress, signal);
+        found = books === null ? null : { userId: library.currentUser(), books };
+        return books === null ? { status: 'cancelled' } : { status: 'ok', count: books.length };
       } finally {
         onProgress({ phase: 'done', processed: 0, total: 0, currentFile: '' });
         lock.end();
@@ -91,9 +94,11 @@ export function createDeflate64Converter(
       const result = { converted: 0, failed: 0, cancelled: false };
       try {
         // A book removed or moved since the count is left out.
-        const kept = found?.filter((book) => repo.get(book.id)?.path === book.path);
+        const library = repo.pinned();
+        const counted = found?.userId === library.currentUser() ? found.books : undefined;
+        const kept = counted?.filter((book) => library.get(book.id)?.path === book.path);
         found = null;
-        const books = kept ?? (await find(onProgress, signal));
+        const books = kept ?? (await find(library, onProgress, signal));
         if (books === null) return { status: 'ok', ...result, cancelled: true };
         for (const [index, book] of books.entries()) {
           // Checked between two books only: `convertDeflate64` replaces the original once the new archive is checked.
@@ -104,7 +109,7 @@ export function createDeflate64Converter(
           onProgress({ phase: 'importing', processed: index, total: books.length, currentFile: book.path });
           try {
             const { fileCount } = await decoder.convertDeflate64(book.path);
-            repo.updateFileStats(book.id, fileCount, await stat(book.path).then((s) => s.size, () => 0));
+            library.updateFileStats(book.id, fileCount, await stat(book.path).then((s) => s.size, () => 0));
             await decoder.removeThumbnail(book.path).catch(() => undefined);
             result.converted++;
           } catch (error) {

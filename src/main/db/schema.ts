@@ -278,7 +278,70 @@ const MIGRATIONS: Migration[] = [
     version: 11,
     run: (db) => shareOrganizedFolder(db),
   },
+  {
+    // A user now sees only some of the books (ADR 0045): `user_books.added` records those they added on
+    // their own, and `library.visible_to_all` those every user sees whatever their folders.
+    version: 12,
+    run: (db) => {
+      addColumnIfMissing(db, 'user_books', 'added', 'INTEGER NOT NULL DEFAULT 0');
+      // Visible unless said otherwise: a book inserted by an older release into a shared database, which knows
+      // nothing of the column, must not be seen by nobody. This release always writes it.
+      addColumnIfMissing(db, 'library', 'visible_to_all', 'INTEGER NOT NULL DEFAULT 1');
+      hideFolderBooks(db);
+    },
+  },
 ];
+
+/**
+ * Migration 12: every user keeps seeing the books that are in no folder watched by a user nor in the organized
+ * folder; those that are in one stop being visible to all. Only the recorded paths of the folders are known here, not where each machine has
+ * them: the books stored relative to a folder are recognized by its id, the others by their path.
+ */
+function hideFolderBooks(db: DatabaseSync): void {
+  const folders = db.prepare('SELECT id, path FROM library_folders').all() as { id: string; path: string }[];
+  const covering = new Set(
+    (
+      db
+        .prepare('SELECT DISTINCT w.folder_id FROM user_library_folders w JOIN users u ON u.id = w.user_id')
+        .all() as { folder_id: string }[]
+    ).map((row) => row.folder_id),
+  );
+  const shared = db.prepare("SELECT value FROM settings WHERE key = 'libraryOrganizationFolder'").get() as
+    | { value: string }
+    | undefined;
+  const sharedId = /^"root:([^"/]+)"$/.exec(shared?.value ?? '')?.[1];
+  if (sharedId !== undefined) covering.add(sharedId);
+
+  const containers = folders.filter((folder) => covering.has(folder.id)).map((folder) => `${comparableFolderPath(folder.path)}/`);
+  const recorded = new Map(folders.map((folder) => [folder.id, folder.path]));
+  const covered = (stored: string): boolean => {
+    let location = stored;
+    const root = /^root:([^/]+)\/(.*)$/.exec(stored);
+    if (root) {
+      if (covering.has(root[1])) return true;
+      const folder = recorded.get(root[1]);
+      if (folder === undefined) return false;
+      location = `${comparableFolderPath(folder)}/${root[2]}`;
+    }
+    const file = comparableFolderPath(location);
+    return containers.some((container) => file.startsWith(container));
+  };
+
+  const mark = db.prepare('UPDATE library SET visible_to_all = 0 WHERE id = ?');
+  for (const book of db.prepare('SELECT id, path FROM library').all() as { id: string; path: string }[]) {
+    if (covered(book.path)) mark.run(book.id);
+  }
+}
+
+/**
+ * A recorded folder path in the form two of them are compared in, whatever machine wrote them: either
+ * separator, no trailing one; a Windows path (drive letter or share) ignoring case. Used by migration 12 and
+ * by the visibility rule, which must agree: a change here changes what the migration did not.
+ */
+export function comparableFolderPath(value: string): string {
+  const slashed = value.replace(/\\/g, '/').replace(/\/+$/, '');
+  return /^([a-z]:|\/\/)/i.test(slashed) ? slashed.toLowerCase() : slashed;
+}
 
 /** Migration 11. */
 function shareOrganizedFolder(db: DatabaseSync): void {

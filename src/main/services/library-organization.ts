@@ -199,10 +199,12 @@ export function createLibraryOrganizer(
   const move = async (
     target: OrganizationTarget,
     ids: string[],
+    // The view of the library the run works on, taken when it starts.
+    library: LibraryRepository,
     onProgress?: (processed: number, total: number, file: string) => void,
     signal?: AbortSignal,
   ) => {
-    const summary = await organizeEntries(repo, target, ids, onProgress, signal);
+    const summary = await organizeEntries(library, target, ids, onProgress, signal);
     // The comics of a folder renamed to a new letter case changed path too.
     const changed = [...summary.moved, ...summary.relocated];
     if (changed.length > 0) {
@@ -232,7 +234,7 @@ export function createLibraryOrganizer(
         return { moved: 0, failed: plan.now.length + plan.offer.length, pending: null };
       }
       // Part of an addition or a resynchronization, which decided before this point whether to go on: not stopped here.
-      const { moved, failed } = await move(target, plan.now);
+      const { moved, failed } = await move(target, plan.now, repo.unrestricted());
       if (plan.offer.length === 0) return { moved, failed, pending: null };
 
       const token = randomUUID();
@@ -254,7 +256,7 @@ export function createLibraryOrganizer(
       if (!signal) return { status: 'error', message: lock.busyMessage() };
       try {
         offers.delete(token);
-        return { status: 'ok', ...(await move(usable.target, ids, undefined, signal)) };
+        return { status: 'ok', ...(await move(usable.target, ids, repo.pinned(), undefined, signal)) };
       } finally {
         lock.end();
       }
@@ -272,10 +274,12 @@ export function createLibraryOrganizer(
       const signal = lock.tryStart('organize');
       if (!signal) return { status: 'error', message: lock.busyMessage() };
       try {
-        const ids = unorganizedIds(repo, usable.target);
+        const library = repo.pinned();
+        const ids = unorganizedIds(library, usable.target);
         const result = await move(
           usable.target,
           ids,
+          library,
           (processed, total, currentFile) => onProgress({ phase: 'importing', processed, total, currentFile }),
           signal,
         );
@@ -341,7 +345,8 @@ export function createResynchronizer(
         // Read once, for the user who started the run: a switch of user meanwhile doesn't change the walk.
         const settingsOfRun = settings.getAll();
         const summary = await resyncLibrary(
-          repo,
+          // The walk and what follows cover the books of the user who started it.
+          repo.pinned(),
           organizer.watchedFolders(folders.list()),
           report,
           (filePath) => decoder.inspect(filePath),

@@ -133,8 +133,8 @@ export function createCbrConverter(
     return { status: 'ok', ...result };
   };
 
-  const convertibleIds = (root: string) =>
-    repo
+  const convertibleIds = (root: string, library = repo) =>
+    library
       .list()
       .filter((entry) => comicFormat(entry.path) === 'CBR' && isInside(root, entry.path))
       .map((entry) => entry.id);
@@ -163,14 +163,15 @@ export function createCbrConverter(
       const { root } = usable;
       const result = { converted: 0, failed: 0, cancelled: false };
       try {
-        const ids = convertibleIds(root);
+        const library = repo.pinned();
+        const ids = convertibleIds(root, library);
         for (const [index, id] of ids.entries()) {
           // Checked between two books only: a conversion under way is finished, so a book is never left half-moved.
           if (signal.aborted) {
             result.cancelled = true;
             break;
           }
-          const entry = repo.get(id);
+          const entry = library.get(id);
           if (!entry) continue;
           const from = entry.path;
           onProgress({ phase: 'importing', processed: index, total: ids.length, currentFile: from });
@@ -191,9 +192,9 @@ export function createCbrConverter(
             parked = target;
             await markParked(target);
             // The database refused (or threw, "database is locked"…): handled below, the CBR goes back.
-            if (!repo.updatePath(id, to)) throw new Error('path refused');
+            if (!library.updatePath(id, to)) throw new Error('path refused');
             committed = true;
-            repo.updateFileStats(id, fileCount, await stat(to).then((s) => s.size, () => 0));
+            library.updateFileStats(id, fileCount, await stat(to).then((s) => s.size, () => 0));
             // The cover kept beside the comic and its `.nfo` follow it (best effort, regenerated when missing).
             await moveFile(coverSidecarPath(from), coverSidecarPath(to)).catch(() => undefined);
             await moveFile(nfoPathFor(from), nfoPathFor(to)).catch(() => undefined);
