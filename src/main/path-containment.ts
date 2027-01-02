@@ -13,6 +13,15 @@ export function leavesFolder(relative: string): boolean {
   return relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative);
 }
 
+/**
+ * The key two spellings of one folder share under the platform's rules, those of `path.relative()`: case is
+ * ignored on Windows only.
+ */
+export function foldPath(directory: string): string {
+  const resolved = path.resolve(directory);
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+}
+
 /** Whether `filePath` is inside `directory` (not the directory itself). */
 export function isInside(directory: string, filePath: string): boolean {
   const relative = path.relative(directory, filePath);
