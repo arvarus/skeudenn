@@ -9,6 +9,7 @@ import type { LibraryOrganization } from '../../shared/settings';
 import { LibraryFolderRepository } from '../db/library-folder-repository';
 import { LibraryRepository } from '../db/library-repository';
 import { migrate } from '../db/schema';
+import { setDebugSink } from '../logging/debug-log';
 import { SettingsRepository } from '../db/settings-repository';
 import type { DecoderClient } from '../decoder/decoder-client';
 import type { CoverState } from '../decoder/protocol';
@@ -322,6 +323,23 @@ describe('library organization and resynchronization', () => {
         organizer,
       );
     }
+
+    it('records in the debug log the cloud checks, the organization and the total', async () => {
+      const source = await folderWith(['a.cbz', 'b.cbz']);
+      folders.add(source);
+      const lines: string[] = [];
+      setDebugSink((_level, _source, message) => lines.push(message.replace(/\d+ ms/g, 'N ms')));
+      try {
+        await resynchronizer().run(undefined, { removeMissing: false });
+      } finally {
+        setDebugSink(null);
+      }
+
+      expect(lines).toContain('resync presence check: N ms, books=0');
+      expect(lines).toContain('resync organization: N ms, books=2');
+      expect(lines).toContainEqual(expect.stringMatching(/^resync cover cloud checks: N ms, books=\d+$/));
+      expect(lines).toContain('resync total: N ms');
+    });
 
     it('adds new comics, stores the date of the run and tells the views', async () => {
       const source = await folderWith(['a.cbz', 'b.cbz']);

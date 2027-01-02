@@ -336,6 +336,9 @@ export function createResynchronizer(
       const signal = organizer.lock.tryStart('resync');
       if (!signal) return { status: 'error', message: organizer.lock.busyMessage() };
       running = true;
+      const started = performance.now();
+      // The books without a cover, each checked for a cloud placeholder, for the debug log.
+      const cloud = { books: 0, ms: 0 };
       const report = (progress: ScanProgress) => {
         latest = progress.phase === 'done' ? null : progress;
         onProgress(progress);
@@ -354,10 +357,14 @@ export function createResynchronizer(
           // Asked of every book: a cover already there, or one that failed from this very file, costs a few
           // `stat`s; only a missing one is worth checking for a cloud placeholder (an `attrib` process on
           // Windows), which isn't read.
-          async (filePath) =>
-            (await decoder.coverState(filePath)) === 'missing' &&
-            !(await isOnlineOnly(filePath)) &&
-            (await decoder.thumbnail(filePath)) !== null,
+          async (filePath) => {
+            if ((await decoder.coverState(filePath)) !== 'missing') return false;
+            const checkStart = performance.now();
+            const onlineOnly = await isOnlineOnly(filePath);
+            cloud.books += 1;
+            cloud.ms += performance.now() - checkStart;
+            return !onlineOnly && (await decoder.thumbnail(filePath)) !== null;
+          },
           settingsOfRun.libraryWriteNfo,
           signal,
           settingsOfRun.ignoreHiddenFolders,
@@ -367,7 +374,13 @@ export function createResynchronizer(
         // A stopped run is not a resynchronization: no date, and nothing moved after the user asked to stop.
         const sameUser = activeUser() === startedBy;
         const complete = sameUser && !summary.cancelled;
-        const organization = complete ? await organizer.afterAdd(summary.addedEntries) : NOTHING_ORGANIZED;
+        let organization = NOTHING_ORGANIZED;
+        if (complete) {
+          const organizeStart = performance.now();
+          organization = await organizer.afterAdd(summary.addedEntries);
+          const ms = Math.round(performance.now() - organizeStart);
+          logDebug('info', 'main', `resync organization: ${ms} ms, books=${summary.addedEntries.length}`);
+        }
         const finishedAt = new Date().toISOString();
         if (complete) settings.set('lastResyncAt', finishedAt);
 
@@ -398,6 +411,8 @@ export function createResynchronizer(
       } finally {
         running = false;
         latest = null;
+        logDebug('info', 'main', `resync cover cloud checks: ${Math.round(cloud.ms)} ms, books=${cloud.books}`);
+        logDebug('info', 'main', `resync total: ${Math.round(performance.now() - started)} ms${signal.aborted ? ' (stopped)' : ''}`);
         organizer.lock.end();
       }
     },

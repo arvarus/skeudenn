@@ -168,7 +168,9 @@ describe('createMissingFilesCheck', () => {
     setDebugSink((level, source, message) => lines.push(`${level} ${source} ${message}`));
     const { check } = await setup(['here.cbz'], ['gone.cbz', path.join('gone-folder', 'lost.cbz')]);
     await check.check();
-    expect(lines).toContain('info main missing files check: deleted=1 inaccessible=1');
+    expect(lines).toContainEqual(
+      expect.stringMatching(/^info main missing files check: deleted=1 inaccessible=1 files=3 in \d+ ms$/),
+    );
     expect(lines.join()).not.toContain('.cbz');
   });
 

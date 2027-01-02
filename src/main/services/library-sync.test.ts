@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { ScanProgress } from '../../shared/library';
 import { LibraryRepository } from '../db/library-repository';
 import { migrate } from '../db/schema';
+import { setDebugSink } from '../logging/debug-log';
 import { resyncLibrary } from './library-sync';
 
 const roots: string[] = [];
@@ -256,6 +257,52 @@ describe('resyncLibrary steps', () => {
     await resyncLibrary(repository(), [root], (p) => p.step && names.add(`${p.step.index}/${p.step.count} ${p.step.name}`), inspect, async () => false, false);
 
     expect([...names]).toEqual(['1/3 scan', '2/3 covers', '3/3 missing']);
+  });
+});
+
+describe('resyncLibrary debug log', () => {
+  afterEach(() => setDebugSink(null));
+
+  /** The lines recorded, their durations replaced so that they can be compared. */
+  function capture(): string[] {
+    const lines: string[] = [];
+    setDebugSink((_level, _source, message) => lines.push(message.replace(/\d+ ms/g, 'N ms')));
+    return lines;
+  }
+
+  it('records each step with its duration and counts, and no path', async () => {
+    const root = await tree(['a.cbz', 'broken.cbz']);
+    const lines = capture();
+
+    await resyncLibrary(repository(), [root, path.join(root, 'absent')], noProgress, async (file) => {
+      if (file.endsWith('broken.cbz')) throw new Error('broken');
+      return { pageCount: 10, fileCount: 10 };
+    });
+
+    const steps = lines.filter((line) => line.startsWith('resync '));
+    expect(steps).toEqual([
+      'resync scan 1/2: N ms, files=2 added=1 failed=1, walk N ms, import N ms, failed files N ms, second walk N ms',
+      'resync scan 2/2: N ms, unreachable',
+      'resync nfo: N ms, books=1',
+      'resync covers: N ms, books=1',
+      'resync missing: N ms, books=0',
+    ]);
+    expect(steps.join()).not.toContain('.cbz');
+    expect(steps.join()).not.toContain(path.basename(root));
+  });
+
+  it('records the step a stop cut short, and none after it', async () => {
+    const root = await tree(['a.cbz', 'b.cbz']);
+    const controller = new AbortController();
+    const lines = capture();
+    const stoppingInspect = async () => {
+      controller.abort();
+      return { pageCount: 10, fileCount: 10 };
+    };
+
+    await resyncLibrary(repository(), [root], noProgress, stoppingInspect, async () => false, true, controller.signal);
+
+    expect(lines).toEqual(['resync scan 1/1: N ms, files=2 added=1 failed=0, walk N ms, import N ms, failed files N ms (stopped)']);
   });
 });
 

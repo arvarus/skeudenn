@@ -180,14 +180,23 @@ export function createMissingFilesCheck({
       // The user the check is for, whoever is switched to while it looks.
       const library = repo.pinned();
       let candidates = library.files();
-      let found = await findMissingFiles(candidates, fs, quit.signal);
+      const checked = candidates.length;
+      // The time spent looking, without the waits for the runs, for the debug log.
+      let spent = 0;
+      const look = async () => {
+        const since = performance.now();
+        const result = await findMissingFiles(candidates, fs, quit.signal);
+        spent += performance.now() - since;
+        return result;
+      };
+      let found = await look();
       // A run started meanwhile: a file it was moving looked gone. Once it is over, only what was found is looked at again.
       while (lock.runs() !== runs && !quit.signal.aborted) {
         await idle();
         if (quit.signal.aborted) return;
         runs = lock.runs();
         candidates = candidates.filter((entry) => found.has(entry.id) && library.get(entry.id)?.path === entry.path);
-        found = await findMissingFiles(candidates, fs, quit.signal);
+        found = await look();
       }
       if (quit.signal.aborted) return;
 
@@ -197,9 +206,9 @@ export function createMissingFilesCheck({
         // A folder relinked meanwhile changes paths without the lock.
         if (kind && library.get(entry.id)?.path === entry.path) books.set(entry.id, { ...entry, kind });
       }
-      // It holds no run lock, so this is its only trace in the debug log: counts, never the books.
+      // It holds no run lock, so this is its only trace in the debug log: counts and duration, never the books.
       const deleted = [...books.values()].filter((book) => book.kind === 'deleted').length;
-      logDebug('info', 'main', `missing files check: deleted=${deleted} inaccessible=${books.size - deleted}`);
+      logDebug('info', 'main', `missing files check: deleted=${deleted} inaccessible=${books.size - deleted} files=${checked} in ${Math.round(spent)} ms`);
       if (books.size === 0) return;
       pending = books;
       offers.clear();
