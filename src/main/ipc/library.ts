@@ -67,6 +67,8 @@ export const LIBRARY_CHANNELS = {
   remove: 'library:remove',
   removeMany: 'library:remove-many',
   listFolders: 'library:list-folders',
+  countFolderBooks: 'library:count-folder-books',
+  countUnlinkedFolderBooks: 'library:count-unlinked-folder-books',
   removeFolder: 'library:remove-folder',
   removeUnlinkedFolder: 'library:remove-unlinked-folder',
   listUnlinkedFolders: 'library:list-unlinked-folders',
@@ -385,6 +387,15 @@ export function registerLibraryIpc({
   );
 
   handle(LIBRARY_CHANNELS.listFolders, args(), () => folders.list());
+
+  // What the active user would lose sight of by forgetting a folder, for the confirmation.
+  handle(
+    LIBRARY_CHANNELS.countFolderBooks,
+    args((value) => expectNonEmptyString(value, 'folder', MAX_PATH_LENGTH)),
+    (_event, folder) => repo.countHiddenWithout(folders.idsAt(folder)),
+  );
+
+  handle(LIBRARY_CHANNELS.countUnlinkedFolderBooks, args(idArg), (_event, id) => repo.countHiddenWithout([id]));
 
   handle(
     LIBRARY_CHANNELS.removeFolder,

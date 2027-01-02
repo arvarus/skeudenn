@@ -175,25 +175,27 @@ export class LibraryFolderRepository implements FolderSettingCodec {
   }
 
   /**
-   * Stops watching a folder for the active user. Its comics stay in the library, hidden from this user unless
+   * Stops watching a folder for the active user. Its comics stay in the database, hidden from this user unless
    * another rule shows them (see `BookVisibility`), and the folder itself
    * is kept since their stored paths are relative to it (and other users may watch it).
    */
   remove(folderPath: string): void {
-    for (const row of this.rows()) {
+    for (const id of this.idsAt(folderPath)) this.removeById(id);
+  }
+
+  /** The ids of the folders located at `folderPath` on this machine: those `remove()` stops watching. */
+  idsAt(folderPath: string): string[] {
+    return this.rows().flatMap((row) => {
       const here = this.roots.get(row.id);
-      if (here !== undefined && samePath(here, folderPath)) {
-        this.db
-          .prepare('DELETE FROM user_library_folders WHERE user_id = ? AND folder_id = ?')
-          .run(this.userId(), row.id);
-      }
-    }
+      return here !== undefined && samePath(here, folderPath) ? [row.id] : [];
+    });
   }
 
   /**
    * Stops watching a folder for the active user, by its id (the way `relink()` names one, since an
-   * unlinked folder has no path here). Like `remove()`, the folder record and its comics stay: stored
-   * paths are relative to it and other users may watch it. False when the user wasn't watching `id`
+   * unlinked folder has no path here). Like `remove()`, it hides the comics from this user unless another
+   * rule shows them, and keeps them and the folder record: stored paths are relative to it and other users may
+   * watch it. False when the user wasn't watching `id`
    * (unknown folder, or already forgotten).
    */
   removeById(id: string): boolean {

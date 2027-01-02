@@ -91,6 +91,44 @@ describe('book visibility', () => {
     expect(stats.history()).toHaveLength(1);
   });
 
+  it('counts the books forgetting a folder would hide, and only those', () => {
+    folders.add(at('mine'));
+    folders.add(at('mine', 'nested'));
+    const pinned = add(at('mine', 'own.cbz'));
+    add(at('mine', 'a.cbz'));
+    add(at('mine', 'nested', 'b.cbz'));
+    add(at('loose', 'c.cbz'));
+    repo.claim(pinned);
+    db.prepare("UPDATE library SET visible_to_all = 1 WHERE path LIKE '%c.cbz'").run();
+
+    // The nested folder is still watched, `own.cbz` was added on its own.
+    expect(repo.countHiddenWithout(folders.idsAt(at('mine')))).toBe(1);
+    // Inside the watched parent: nothing would go.
+    expect(repo.countHiddenWithout(folders.idsAt(at('mine', 'nested')))).toBe(0);
+    // Both at once.
+    expect(repo.countHiddenWithout([...folders.idsAt(at('mine')), ...folders.idsAt(at('mine', 'nested'))])).toBe(2);
+    expect(repo.countHiddenWithout(['unknown'])).toBe(0);
+
+    const before = repo.list().length;
+    folders.remove(at('mine'));
+    expect(repo.list()).toHaveLength(before - 1);
+  });
+
+  it('counts nothing for another folder at the same place, or for the shared organized folder', () => {
+    folders.add(at('comics'));
+    folders.add(at('elsewhere'));
+    add(at('comics', 'a.cbz'));
+    const [first, second] = db.prepare('SELECT id FROM library_folders ORDER BY rowid').all() as { id: string }[];
+    folders.relink(second.id, at('comics'));
+
+    expect(repo.countHiddenWithout([first.id])).toBe(0);
+    // `remove()` stops watching every record at the path.
+    expect(repo.countHiddenWithout(folders.idsAt(at('comics')))).toBe(1);
+
+    settings.set('libraryOrganizationFolder', at('comics'));
+    expect(repo.countHiddenWithout(folders.idsAt(at('comics')))).toBe(0);
+  });
+
   it('shows the organized folder to everyone, whether the organization is on or not', () => {
     settings.set('libraryOrganizationFolder', at('shared'));
     settings.set('libraryOrganization', 'off');
