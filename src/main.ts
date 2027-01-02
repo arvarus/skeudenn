@@ -13,7 +13,10 @@ import { createPdfJobs, createPdfRunner } from './main/pdf/pdf-runner';
 import { spawnPdfProcess } from './main/pdf/spawn-pdf-process';
 import { AchievementRepository } from './main/db/achievement-repository';
 import { createBackup, isBackupDue } from './main/db/backup-service';
-import { databaseLocation, openDatabase } from './main/db/database';
+import { databaseLocation } from './main/db/database';
+import { openDatabaseWithRecovery } from './main/db/database-recovery';
+import { DatabaseOpenError } from './main/db/open-database';
+import { recoveryDialogs } from './main/database-recovery-dialogs';
 import { LibraryFolderRepository } from './main/db/library-folder-repository';
 import { PathRoots, fileRootsStore } from './main/db/path-roots';
 import { LibraryRepository } from './main/db/library-repository';
@@ -249,7 +252,7 @@ app.whenReady().then(() => {
   let startup: Promise<void> | undefined;
   registerStartupIpc((sender) => {
     pageGuards.get(sender)?.loaded();
-    startup ??= runStartup(step, pickedFiles, () => quitting).catch((error: unknown) => {
+    startup ??= runStartup(step, pickedFiles, sender, () => quitting).catch((error: unknown) => {
       if (error instanceof StartupCancelled) return;
       // Only the kind of error is logged: a message may name the user's files.
       console.log(`[startup] failed: ${error instanceof Error ? error.name : typeof error}`);
@@ -268,8 +271,31 @@ app.whenReady().then(() => {
  * tasks. Run once, when the first page asks (`app:start`): the order matters, since nothing may write to the
  * library (an IPC call, a resynchronization) before the stored paths are put in order.
  */
-async function runStartup(step: StepRunner, pickedFiles: PickedFiles, quitting: () => boolean): Promise<void> {
-  const db = await step('open database', openDatabase);
+async function runStartup(
+  step: StepRunner,
+  pickedFiles: PickedFiles,
+  sender: Electron.WebContents,
+  quitting: () => boolean,
+): Promise<void> {
+  // A database that can't be reached doesn't end the app: the user is asked what to do (ADR 0044).
+  const db = await openDatabaseWithRecovery({
+    userDataDir: app.getPath('userData'),
+    dialogs: recoveryDialogs(BrowserWindow.fromWebContents(sender)),
+    run: (attempt) =>
+      step('open database', () => {
+        try {
+          return attempt();
+        } catch (error) {
+          // The path stays out of the console, as for every start-up failure.
+          if (error instanceof DatabaseOpenError) logDebug('warn', 'main', `could not open the database: ${describeError(error)}`);
+          throw error;
+        }
+      }),
+  });
+  if (!db) {
+    app.quit();
+    throw new StartupCancelled();
+  }
   const tasks = createBackgroundTasks();
   // Several people share the library; what is personal (ratings, tags, progress, lists, history,
   // achievements, settings) is read and written for the user the app is currently switched to.

@@ -7,6 +7,7 @@ import { applyLanguage } from '../../shared/i18n';
 import {
   checkDirectoryUsable,
   databaseFileNameError,
+  databaseLocationIn,
   normalizeDatabaseFileName,
   resolveDatabaseLocation,
   writeFileNamePointer,
@@ -97,6 +98,14 @@ describe('db-location', () => {
 
     writeFileSync(path.join(userData, 'db-location.json'), '{"directory":""}', 'utf-8');
     expect(resolveDatabaseLocation(userData)).toMatchObject({ directory: userData, isDefault: true });
+  });
+
+  it('describes the location in another folder, keeping the file name, without writing it', () => {
+    writeFileNamePointer(userData, 'a.db');
+    const directory = path.join(userData, 'elsewhere');
+    expect(databaseLocationIn(userData, directory)).toMatchObject({ directory, filePath: path.join(directory, 'a.db'), isDefault: false });
+    expect(databaseLocationIn(userData, userData).isDefault).toBe(true);
+    expect(resolveDatabaseLocation(userData).directory).toBe(userData);
   });
 
   it('accepts a writable directory, creating it if needed', () => {

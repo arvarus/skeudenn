@@ -120,15 +120,16 @@ export function isBackupDue(lastBackupAt: string, intervalDays: number, now = ne
 /**
  * Asks for `name` to replace the database at the next start. The open file is not touched: overwriting a
  * database in use isn't safe, so {@link applyPendingRestore} does it before the connection is opened.
+ * `databaseFile` is the database the request is for: it is never applied to another one.
  * Returns an error message (interface language), or null when the restoration is scheduled.
  */
-export function scheduleRestore(userDataDir: string, databaseDirectory: string, name: string): string | null {
+export function scheduleRestore(userDataDir: string, databaseDirectory: string, name: string, databaseFile: string): string | null {
   if (!isBackupName(name) || !existsSync(path.join(backupDirectory(databaseDirectory), name))) {
     return t('errors:backup.notFound');
   }
   try {
     mkdirSync(userDataDir, { recursive: true });
-    writeFileSync(path.join(userDataDir, PENDING_RESTORE_FILE), JSON.stringify({ name }), 'utf-8');
+    writeFileSync(path.join(userDataDir, PENDING_RESTORE_FILE), JSON.stringify({ name, database: databaseFile }), 'utf-8');
     return null;
   } catch (error) {
     return t('errors:backup.failed', { message: errorText(error) });
@@ -140,27 +141,42 @@ export function cancelRestore(userDataDir: string): void {
   rmSync(path.join(userDataDir, PENDING_RESTORE_FILE), { force: true });
 }
 
-/** The copy waiting to be restored at the next start, or null. */
-export function pendingRestore(userDataDir: string): string | null {
+interface RestoreRequest {
+  name: string;
+  /** The database the restoration was asked for; null in a request written before it was recorded. */
+  database: string | null;
+}
+
+function readRestoreRequest(userDataDir: string): RestoreRequest | null {
   try {
     const parsed: unknown = JSON.parse(readFileSync(path.join(userDataDir, PENDING_RESTORE_FILE), 'utf-8'));
-    const name = (parsed as { name?: unknown })?.name;
-    return typeof name === 'string' && isBackupName(name) ? name : null;
+    const { name, database } = parsed as { name?: unknown; database?: unknown };
+    if (typeof name !== 'string' || !isBackupName(name)) return null;
+    return { name, database: typeof database === 'string' ? database : null };
   } catch {
     return null;
   }
+}
+
+/** The copy waiting to be restored at the next start, or null. */
+export function pendingRestore(userDataDir: string): string | null {
+  return readRestoreRequest(userDataDir)?.name ?? null;
 }
 
 /**
  * Overwrites the database file with the copy a restoration was scheduled for. To run at start-up, before the
  * database is opened. The pending request is always removed, so a copy that can't be restored doesn't block
  * every following start; the file it would have replaced is kept as `<file>.before-restore` until the next one.
+ * A request made for another database than `databaseFile` is dropped without being applied.
  * Returns whether the database was replaced.
  */
 export function applyPendingRestore(userDataDir: string, databaseDirectory: string, databaseFile: string): boolean {
-  const name = pendingRestore(userDataDir);
+  const request = readRestoreRequest(userDataDir);
   cancelRestore(userDataDir);
-  if (name === null) return false;
+  if (request === null) return false;
+  const { name, database } = request;
+  // `relative` compares the way the platform does (ignoring case on Windows).
+  if (database !== null && path.relative(database, databaseFile) !== '') return false;
   const source = path.join(backupDirectory(databaseDirectory), name);
   if (!existsSync(source)) return false;
   try {

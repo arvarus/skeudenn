@@ -107,6 +107,11 @@ const errors: Translation<typeof en> = {
     saveFailed: "Impossible d'enregistrer le mode debug : {{message}}",
     openFailed: "Impossible d'ouvrir le dossier des logs : {{message}}",
   },
+  databaseRecovery: {
+    folder: 'Le dossier est inaccessible.',
+    missing: 'Aucun fichier de base de données à cet emplacement.',
+    open: 'Impossible d’ouvrir le fichier de la base de données.',
+  },
   startup: {
     title: 'Skeudenn n’a pas pu démarrer',
     failed: 'Impossible d’ouvrir la bibliothèque : {{message}}',

@@ -102,7 +102,7 @@ describe('backup-service', () => {
     const backup = createBackup(db, root);
     db.exec("UPDATE t SET v = 'two'");
     db.close();
-    expect(scheduleRestore(userData, root, backup.name)).toBeNull();
+    expect(scheduleRestore(userData, root, backup.name, dbFile)).toBeNull();
     expect(pendingRestore(userData)).toBe(backup.name);
     expect(applyPendingRestore(userData, root, dbFile)).toBe(true);
     expect(pendingRestore(userData)).toBeNull();
@@ -112,9 +112,31 @@ describe('backup-service', () => {
     expect(readFileSync(`${dbFile}.before-restore`).length).toBeGreaterThan(0);
   });
 
+  it('drops a restoration asked for another database without applying it', () => {
+    const userData = path.join(root, 'userData');
+    mkdirSync(userData);
+    const backup = createBackup(db, root);
+    db.exec("UPDATE t SET v = 'two'");
+    expect(scheduleRestore(userData, root, backup.name, dbFile)).toBeNull();
+    const other = path.join(root, 'other.db');
+    expect(applyPendingRestore(userData, root, other)).toBe(false);
+    expect(existsSync(other)).toBe(false);
+    expect(pendingRestore(userData)).toBeNull();
+  });
+
+  it('applies a request written before the database was recorded', () => {
+    const userData = path.join(root, 'userData');
+    mkdirSync(userData);
+    const backup = createBackup(db, root);
+    db.close();
+    writeFileSync(path.join(userData, 'pending-restore.json'), JSON.stringify({ name: backup.name }));
+    expect(applyPendingRestore(userData, root, dbFile)).toBe(true);
+    db = new DatabaseSync(dbFile);
+  });
+
   it('refuses to schedule an unknown or path-like name', () => {
-    expect(scheduleRestore(root, root, 'skeudenn-20260102-030405.db')).not.toBeNull();
-    expect(scheduleRestore(root, root, '../../etc/passwd')).not.toBeNull();
+    expect(scheduleRestore(root, root, 'skeudenn-20260102-030405.db', dbFile)).not.toBeNull();
+    expect(scheduleRestore(root, root, '../../etc/passwd', dbFile)).not.toBeNull();
     expect(pendingRestore(root)).toBeNull();
   });
 });

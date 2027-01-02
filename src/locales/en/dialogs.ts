@@ -11,4 +11,16 @@ export default {
   importData: 'Import data',
   pickAvatar: 'Choose a profile picture',
   imageFiles: 'Images',
+  databaseRecovery: {
+    message: 'The library database can’t be opened.',
+    rejected: 'The folder you chose couldn’t be used either:',
+    retry: 'Retry',
+    choose: 'Choose another database…',
+    quit: 'Quit',
+    createMessage: 'Create a new, empty library?',
+    createDetail: 'There is no database named {{fileName}} in {{directory}}. A new, empty library will be created there. No existing database is moved or deleted.',
+    otherFiles: 'This folder holds other database files, which are not opened since their name differs: {{files}}',
+    create: 'Create a new library',
+    cancel: 'Cancel',
+  },
 };
