@@ -106,6 +106,11 @@ export default {
     saveFailed: 'Could not save the debug mode: {{message}}',
     openFailed: 'Could not open the logs folder: {{message}}',
   },
+  databaseRecovery: {
+    folder: 'The folder can’t be reached.',
+    missing: 'There is no database file at this location.',
+    open: 'The database file can’t be opened.',
+  },
   startup: {
     title: 'Skeudenn could not start',
     failed: 'The library could not be opened: {{message}}',

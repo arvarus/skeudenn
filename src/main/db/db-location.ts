@@ -96,6 +96,20 @@ export function resolveDatabaseLocation(userDataDir: string): DatabaseLocation {
   };
 }
 
+/**
+ * The location the pointer would designate once pointed at `directory`: the file name is kept, and `userData`
+ * itself is the default location. Nothing is written.
+ */
+export function databaseLocationIn(userDataDir: string, directory: string): DatabaseLocation {
+  const current = resolveDatabaseLocation(userDataDir);
+  return {
+    ...current,
+    directory,
+    filePath: path.join(directory, current.fileName),
+    isDefault: path.relative(userDataDir, directory) === '',
+  };
+}
+
 const RESERVED_WINDOWS_NAMES = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i;
 
 /** Why `fileName` can't name the database file (a message in the interface language), or null when it can. */
