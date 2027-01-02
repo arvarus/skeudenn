@@ -17,6 +17,7 @@ import { SUPPORTED_COMIC_EXTENSIONS } from '../../shared/comic';
 import { CREDIT_ROLES, type CreditInput, type CreditRole, type LibraryEntry, type MetadataUpdate } from '../../shared/library';
 import { validReleaseDate } from '../../shared/release-date';
 import { splitPersonName } from '../../shared/title-parsing';
+import { foldPath } from '../path-containment';
 
 /** Largest `.nfo` that is read (bytes); a bigger file is ignored. */
 export const MAX_NFO_BYTES = 256 * 1024;
@@ -491,7 +492,7 @@ async function currentFacts(entry: NfoEntry): Promise<ArchiveFacts | null> {
 
 /**
  * The `.nfo` writes run one at a time: a measure completing a file while a lookup's save replaces it
- * would otherwise put the old text back.
+ * would otherwise put the old text back. What only reads runs outside, several books at once.
  */
 let lastWrite: Promise<unknown> = Promise.resolve();
 
@@ -500,6 +501,11 @@ function inTurn<T>(write: () => Promise<T>): Promise<T> {
   lastWrite = result.catch(() => undefined);
   return result;
 }
+
+/** How many times each `.nfo` was written here: what was read before a write has to be read again. */
+const writes = new Map<string, number>();
+const writeCount = (target: string) => writes.get(foldPath(target)) ?? 0;
+const countWrite = (target: string) => writes.set(foldPath(target), writeCount(target) + 1);
 
 /** What tells that a file is still the one that was read; null when there is no regular file there. */
 async function fileState(file: string) {
@@ -554,7 +560,12 @@ async function replaceFile(target: string, content: string | Buffer, stillWanted
  * anyway.
  */
 export function writeNfo(entry: NfoEntry): Promise<boolean> {
-  return inTurn(async () => replaceFile(nfoPathFor(entry.path), buildNfo(entry, await currentFacts(entry))));
+  return inTurn(async () => {
+    const target = nfoPathFor(entry.path);
+    const written = await replaceFile(target, buildNfo(entry, await currentFacts(entry)));
+    if (written) countWrite(target);
+    return written;
+  });
 }
 
 /**
@@ -562,13 +573,16 @@ export function writeNfo(entry: NfoEntry): Promise<boolean> {
  * touches, see {@link completeNfo}). Returns whether a file was created; any failure (read-only
  * folder, file gone) is reported as `false`: a sidecar never makes a resynchronization fail.
  */
-export function writeNfoIfMissing(entry: NfoEntry): Promise<boolean> {
+export async function writeNfoIfMissing(entry: NfoEntry): Promise<boolean> {
+  const target = nfoPathFor(entry.path);
+  // Looked at first, so that a file already there costs no other disk access.
+  if (await lstat(target).then(() => true, () => false)) return false;
+  const content = buildNfo(entry, await currentFacts(entry));
   return inTurn(async () => {
-    const target = nfoPathFor(entry.path);
-    // Looked at first, so that a file already there costs no other disk access.
-    if (await lstat(target).then(() => true, () => false)) return false;
     try {
-      await writeFile(target, buildNfo(entry, await currentFacts(entry)), { encoding: 'utf8', flag: 'wx' });
+      // `wx`: a file that appeared since the look above is left as it is.
+      await writeFile(target, content, { encoding: 'utf8', flag: 'wx' });
+      countWrite(target);
       return true;
     } catch {
       return false;
@@ -585,25 +599,39 @@ export function writeNfoIfMissing(entry: NfoEntry): Promise<boolean> {
  * the mode of the old one; its owner, ACLs, extended attributes and hard links are not preserved.
  * Returns whether the file changed; it never fails.
  */
-export function completeNfo(entry: NfoEntry): Promise<boolean> {
+export async function completeNfo(entry: NfoEntry): Promise<boolean> {
   const facts = recordedFacts(entry);
-  if (!facts) return Promise.resolve(false);
-  return inTurn(async () => {
-    const target = nfoPathFor(entry.path);
-    try {
-      const read = await fileState(target);
-      if (!read || read.size > MAX_NFO_BYTES) return false;
-      const extended = spliceNfoFacts(await readFile(target), facts);
-      if (!extended || !(await writable(entry.path, facts))) return false;
+  if (!facts) return false;
+  const target = nfoPathFor(entry.path);
+
+  /** Reads the file and gives its new bytes, null when it is to be left as it is. */
+  const prepare = async () => {
+    const count = writeCount(target);
+    const read = await fileState(target);
+    if (!read || read.size > MAX_NFO_BYTES) return null;
+    const extended = spliceNfoFacts(await readFile(target), facts);
+    if (!extended || !(await writable(entry.path, facts))) return null;
+    return { count, read, extended };
+  };
+
+  try {
+    const early = await prepare();
+    if (!early) return false;
+    return await inTurn(async () => {
+      // Written here while waiting for the turn: the new text is read, or the old one would come back.
+      const prepared = writeCount(target) === early.count ? early : await prepare();
+      if (!prepared) return false;
       // Checked again at the last moment: a move or a removal meanwhile must not bring the file back, and a
       // change made to it meanwhile must not be lost.
-      return await replaceFile(
+      const written = await replaceFile(
         target,
-        extended,
-        async () => sameFile(read, await fileState(target)) && (await fileState(entry.path)) !== null,
+        prepared.extended,
+        async () => sameFile(prepared.read, await fileState(target)) && (await fileState(entry.path)) !== null,
       );
-    } catch {
-      return false;
-    }
-  });
+      if (written) countWrite(target);
+      return written;
+    });
+  } catch {
+    return false;
+  }
 }

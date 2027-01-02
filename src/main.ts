@@ -1,3 +1,5 @@
+// First: the thread pool's size is read when the pool is first used.
+import './main/thread-pool';
 import { app, BrowserWindow, dialog, session, shell } from 'electron';
 import os from 'node:os';
 import path from 'node:path';
