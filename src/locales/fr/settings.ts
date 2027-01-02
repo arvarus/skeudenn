@@ -86,7 +86,7 @@ const settings: Translation<typeof en> = {
       'Activé par défaut. Le retrait de la bibliothèque des livres dont le fichier est manquant vous est proposé ; rien n’est retiré sans votre confirmation.',
     unlinkedFolders: 'Dossiers à localiser',
     unlinkedHint:
-      'La bibliothèque enregistre ses BD relativement à leur dossier, pour pouvoir s’ouvrir depuis un autre ordinateur ou un autre chemin. Ces dossiers ont été ajoutés ailleurs : indiquez où se trouve chacun sur cet ordinateur pour ouvrir ses BD, ou retirez de la liste un dossier dont vous n’avez plus besoin (ses BD restent dans la bibliothèque).',
+      'La bibliothèque enregistre ses BD relativement à leur dossier, pour pouvoir s’ouvrir depuis un autre ordinateur ou un autre chemin. Ces dossiers ont été ajoutés ailleurs : indiquez où se trouve chacun sur cet ordinateur pour ouvrir ses BD, ou retirez de la liste un dossier dont vous n’avez plus besoin (rien n’est supprimé, mais ses BD sont masquées de votre bibliothèque si vous ne les voyez pas autrement).',
     relinkFolder: 'Localiser ce dossier…',
     removeUnlinkedFolder: 'Retirer ce dossier de la liste',
     removeUnlinkedTitle: 'Retirer ce dossier de la liste ?',

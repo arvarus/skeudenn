@@ -161,7 +161,7 @@ export interface LibraryApi {
   listFolders(): Promise<string[]>;
   /** How many books the active user would no longer see after `removeFolder(folder)`. Books shown for another reason (the shared organized folder, another watched folder, added on their own…) aren't counted. */
   countFolderBooks(folder: string): Promise<number>;
-  /** Forgets one of those folders (a path returned by `listFolders`); its comics stay in the library, hidden from the active user unless another rule shows them. */
+  /** Forgets one of those folders (a path returned by `listFolders`); its comics stay in the database, hidden from the active user unless another rule shows them. */
   removeFolder(folder: string): Promise<void>;
   /** The library folders that have no path on this machine yet (the library was made on another one), those the active user watches and the shared organized folder: their comics are listed but their files can't be found until `relinkFolder`. */
   listUnlinkedFolders(): Promise<UnlinkedFolder[]>;
@@ -169,7 +169,7 @@ export interface LibraryApi {
   relinkFolder(id: string): Promise<RelinkFolderResult>;
   /** How many books the active user would no longer see after `removeUnlinkedFolder(id)`, counted like `countFolderBooks`. */
   countUnlinkedFolderBooks(id: string): Promise<number>;
-  /** Stops listing an unlinked folder (an `id` returned by `listUnlinkedFolders`) for the active user: nothing is deleted, its comics stay in the library and the folder is kept (they are stored relative to it, and other users may watch it). Resolves to false when the user wasn't watching that folder. */
+  /** Stops listing an unlinked folder (an `id` returned by `listUnlinkedFolders`) for the active user: nothing is deleted, its comics stay in the database, hidden from the active user unless another rule shows them, and the folder is kept (they are stored relative to it, and other users may watch it). Resolves to false when the user wasn't watching that folder. */
   removeUnlinkedFolder(id: string): Promise<boolean>;
   /** Walks the remembered folders (and the organized folder, when the organization is on) again: new comics are added (then moved or offered by the organization, a comic dropped in the organized folder being moved into place), and comics whose file no longer exists are removed from the library (with their progress, rating, tags and reading-list places; the files on disk are never touched). A folder that can't be read is skipped and counted as `unreachable`. Comics of those folders without a `.nfo` get one written from their library information (an existing one is never overwritten), counted as `nfoWritten`, and the missing cover thumbnails of those comics are extracted, counted as `coversExtracted`. Stores the date as the `lastResyncAt` setting. Reports through `onScanProgress`, each progress carrying its `step`; an error result when one is already running. A run stopped by `cancelResync` resolves with `cancelled`: what it did stays, but the date isn't stored and nothing is organized. */
   resync(): Promise<ResyncResult>;

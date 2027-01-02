@@ -84,7 +84,7 @@ export default {
       'On by default. Books whose file is missing are offered for removal from the library; nothing is removed without your confirmation.',
     unlinkedFolders: 'Folders to locate',
     unlinkedHint:
-      'The library records its comics relative to their folder, so it can be opened from another computer or another path. These folders were added elsewhere: say where each one is on this computer to open its comics, or remove a folder you no longer need from the list (its comics stay in the library).',
+      'The library records its comics relative to their folder, so it can be opened from another computer or another path. These folders were added elsewhere: say where each one is on this computer to open its comics, or remove a folder you no longer need from the list (nothing is deleted, but its comics are hidden from your library unless you still see them another way).',
     relinkFolder: 'Locate this folder…',
     removeUnlinkedFolder: 'Remove this folder from the list',
     removeUnlinkedTitle: 'Remove this folder from the list?',
