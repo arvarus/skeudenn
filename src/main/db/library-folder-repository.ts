@@ -180,14 +180,15 @@ export class LibraryFolderRepository implements FolderSettingCodec {
    * is kept since their stored paths are relative to it (and other users may watch it).
    */
   remove(folderPath: string): void {
-    for (const row of this.rows()) {
+    for (const id of this.idsAt(folderPath)) this.removeById(id);
+  }
+
+  /** The ids of the folders located at `folderPath` on this machine: those `remove()` stops watching. */
+  idsAt(folderPath: string): string[] {
+    return this.rows().flatMap((row) => {
       const here = this.roots.get(row.id);
-      if (here !== undefined && samePath(here, folderPath)) {
-        this.db
-          .prepare('DELETE FROM user_library_folders WHERE user_id = ? AND folder_id = ?')
-          .run(this.userId(), row.id);
-      }
-    }
+      return here !== undefined && samePath(here, folderPath) ? [row.id] : [];
+    });
   }
 
   /**

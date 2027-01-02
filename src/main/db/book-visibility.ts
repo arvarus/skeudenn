@@ -18,9 +18,10 @@ import type { Database } from './connection';
 export interface BookVisibility {
   /**
    * A condition on `library AS l` and the user's `user_books AS ub` (left joined: it may have no row), with
-   * the values of its `?`, true for the books `userId` sees.
+   * the values of its `?`, true for the books `userId` sees. With `withoutFolders` (library folder ids), true
+   * for those they would see after they stopped watching these folders.
    */
-  condition(userId: string): { sql: string; params: string[] };
+  condition(userId: string, withoutFolders?: string[]): { sql: string; params: string[] };
 }
 
 /** Every user sees every book: the rule of the tests that don't care about visibility. */
@@ -49,14 +50,18 @@ export class FolderBookVisibility implements BookVisibility {
     private readonly locations: FolderLocations,
   ) {}
 
-  /** The ids of the library folders whose books `userId` sees: the shared one, those they watch, and those at or inside the same place. */
-  private folderIds(userId: string): string[] {
+  /**
+   * The ids of the library folders whose books `userId` sees: the shared one, those they watch (`without`
+   * left out), and those at or inside the same place.
+   */
+  private folderIds(userId: string, without: string[]): string[] {
     const folders = this.db.prepare('SELECT id, path FROM library_folders').all() as unknown as { id: string; path: string }[];
     const chosen = new Set(
       (this.db.prepare('SELECT folder_id FROM user_library_folders WHERE user_id = ?').all(userId) as { folder_id: string }[]).map(
         (row) => row.folder_id,
       ),
     );
+    for (const id of without) chosen.delete(id);
     const shared = sharedFolderId(this.db);
     if (shared !== undefined) chosen.add(shared);
     // A folder not located on this machine is placed where it was when added.
@@ -73,14 +78,14 @@ export class FolderBookVisibility implements BookVisibility {
       .map((folder) => folder.id);
   }
 
-  condition(userId: string): { sql: string; params: string[] } {
+  condition(userId: string, withoutFolders: string[] = []): { sql: string; params: string[] } {
     // The id is what stands between `root:` and the first `/`.
     const prefix = ROOT_PREFIX.length;
     return {
       sql: `(l.visible_to_all <> 0 OR COALESCE(ub.added, 0) <> 0
         OR (substr(l.path, 1, ${prefix}) = '${ROOT_PREFIX}'
           AND substr(l.path, ${prefix + 1}, instr(substr(l.path, ${prefix + 1}), '/') - 1) IN (SELECT value FROM json_each(?))))`,
-      params: [JSON.stringify(this.folderIds(userId))],
+      params: [JSON.stringify(this.folderIds(userId, withoutFolders))],
     };
   }
 }

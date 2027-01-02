@@ -199,6 +199,23 @@ export class LibraryRepository {
     return this.db.prepare('SELECT 1 FROM library WHERE id = ?').get(id) === undefined ? null : id;
   }
 
+  /**
+   * How many books the active user sees now and wouldn't after they stopped watching the library folders
+   * `folderIds`: what the visibility rule shows with them, less what it shows without.
+   */
+  countHiddenWithout(folderIds: string[]): number {
+    const userId = this.userId();
+    const now = this.visibility.condition(userId);
+    const after = this.visibility.condition(userId, folderIds);
+    const row = this.db
+      .prepare(
+        `SELECT COUNT(*) AS count FROM library l LEFT JOIN user_books ub ON ub.library_id = l.id AND ub.user_id = ?
+         WHERE ${now.sql} AND NOT ${after.sql}`,
+      )
+      .get(userId, ...now.params, ...after.params) as { count: number };
+    return row.count;
+  }
+
   /** Every entry the active user sees, most recently opened first. */
   list(): LibraryEntry[] {
     const { sql, params } = this.visibility.condition(this.userId());

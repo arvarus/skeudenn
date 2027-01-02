@@ -68,6 +68,12 @@ export default {
     foldersHint: 'The folders added with “Add folders…” in the library. Resynchronizing walks them again.',
     noFolders: 'No folder yet: add one from the library page.',
     removeFolder: 'Forget this folder',
+    forgetTitle: 'Forget this folder?',
+    forgetAction: 'Forget',
+    forgetMessage_one:
+      '{{count}} book will disappear from your library. Nothing is deleted, neither on disk nor in your data (progress, rating, tags, reading lists): add the folder again to bring it back.',
+    forgetMessage_other:
+      '{{count}} books will disappear from your library. Nothing is deleted, neither on disk nor in your data (progress, rating, tags, reading lists): add the folder again to bring them back.',
     scanning: 'Folder scan',
     ignoreHiddenFolders: 'Ignore folders starting with a dot',
     ignoreHiddenFoldersHint:
@@ -81,6 +87,12 @@ export default {
       'The library records its comics relative to their folder, so it can be opened from another computer or another path. These folders were added elsewhere: say where each one is on this computer to open its comics, or remove a folder you no longer need from the list (its comics stay in the library).',
     relinkFolder: 'Locate this folder…',
     removeUnlinkedFolder: 'Remove this folder from the list',
+    removeUnlinkedTitle: 'Remove this folder from the list?',
+    removeUnlinkedAction: 'Remove',
+    removeUnlinkedMessage_one:
+      '{{count}} book will disappear from your library. Nothing is deleted, neither on disk nor in your data (progress, rating, tags, reading lists): add the folder again, at the same path, to bring it back.',
+    removeUnlinkedMessage_other:
+      '{{count}} books will disappear from your library. Nothing is deleted, neither on disk nor in your data (progress, rating, tags, reading lists): add the folder again, at the same path, to bring them back.',
     resync: 'Resynchronization',
     resyncHint: 'Adds the new comics found in your folders (Settings › Library) and removes from the library the comics whose file no longer exists, including those added one by one (with their progress, rating, tags and reading-list places). Comic files are never touched (a missing .nfo sidecar is written next to each comic), and a folder or directory that can’t be read (unplugged drive) is skipped. The resynchronization at startup only adds comics: it removes none (see Settings › Library for missing files).',
     resyncRunning: 'Resynchronizing…',
