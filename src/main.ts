@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { Worker } from 'node:worker_threads';
 import started from 'electron-squirrel-startup';
 
-import { applyAppMenu } from './main/app-menu';
+import { applyAppMenu, isDevToolsShortcut } from './main/app-menu';
 import { createBackgroundTasks } from './main/background-tasks';
 import { DecoderClient } from './main/decoder/decoder-client';
 import { spawnDecoderProcess } from './main/decoder/spawn-decoder';
@@ -13,7 +13,10 @@ import { createPdfJobs, createPdfRunner } from './main/pdf/pdf-runner';
 import { spawnPdfProcess } from './main/pdf/spawn-pdf-process';
 import { AchievementRepository } from './main/db/achievement-repository';
 import { createBackup, isBackupDue } from './main/db/backup-service';
-import { databaseLocation, openDatabase } from './main/db/database';
+import { databaseLocation } from './main/db/database';
+import { openDatabaseWithRecovery } from './main/db/database-recovery';
+import { DatabaseOpenError } from './main/db/open-database';
+import { recoveryDialogs } from './main/database-recovery-dialogs';
 import { FolderBookVisibility } from './main/db/book-visibility';
 import { LibraryFolderRepository } from './main/db/library-folder-repository';
 import { PathRoots, fileRootsStore } from './main/db/path-roots';
@@ -194,6 +197,14 @@ const createWindow = () => {
 
   if (isDevMode) {
     mainWindow.webContents.openDevTools({ mode: 'detach' });
+    // On macOS the menu has the shortcut; Windows and Linux have no menu to carry it.
+    if (process.platform !== 'darwin') {
+      mainWindow.webContents.on('before-input-event', (event, input) => {
+        if (!isDevToolsShortcut(input)) return;
+        event.preventDefault();
+        mainWindow.webContents.toggleDevTools();
+      });
+    }
   }
 };
 
@@ -250,7 +261,7 @@ app.whenReady().then(() => {
   let startup: Promise<void> | undefined;
   registerStartupIpc((sender) => {
     pageGuards.get(sender)?.loaded();
-    startup ??= runStartup(step, pickedFiles, () => quitting).catch((error: unknown) => {
+    startup ??= runStartup(step, pickedFiles, sender, () => quitting).catch((error: unknown) => {
       if (error instanceof StartupCancelled) return;
       // Only the kind of error is logged: a message may name the user's files.
       console.log(`[startup] failed: ${error instanceof Error ? error.name : typeof error}`);
@@ -269,8 +280,31 @@ app.whenReady().then(() => {
  * tasks. Run once, when the first page asks (`app:start`): the order matters, since nothing may write to the
  * library (an IPC call, a resynchronization) before the stored paths are put in order.
  */
-async function runStartup(step: StepRunner, pickedFiles: PickedFiles, quitting: () => boolean): Promise<void> {
-  const db = await step('open database', openDatabase);
+async function runStartup(
+  step: StepRunner,
+  pickedFiles: PickedFiles,
+  sender: Electron.WebContents,
+  quitting: () => boolean,
+): Promise<void> {
+  // A database that can't be reached doesn't end the app: the user is asked what to do (ADR 0044).
+  const db = await openDatabaseWithRecovery({
+    userDataDir: app.getPath('userData'),
+    dialogs: recoveryDialogs(BrowserWindow.fromWebContents(sender)),
+    run: (attempt) =>
+      step('open database', () => {
+        try {
+          return attempt();
+        } catch (error) {
+          // The path stays out of the console, as for every start-up failure.
+          if (error instanceof DatabaseOpenError) logDebug('warn', 'main', `could not open the database: ${describeError(error)}`);
+          throw error;
+        }
+      }),
+  });
+  if (!db) {
+    app.quit();
+    throw new StartupCancelled();
+  }
   const tasks = createBackgroundTasks();
   // Several people share the library; what is personal (ratings, tags, progress, lists, history,
   // achievements, settings) is read and written for the user the app is currently switched to.

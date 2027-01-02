@@ -125,7 +125,8 @@ export function registerDatabaseIpc(
   handle(DATABASE_CHANNELS.createBackup, args(), (): Promise<BackupResult> => runBackup(makeBackup, settings, notify));
 
   handle(DATABASE_CHANNELS.restoreBackup, args(idArg), (_event, name): RestoreBackupResult => {
-    const message = scheduleRestore(app.getPath('userData'), databaseLocation().directory, name);
+    const { directory, filePath } = databaseLocation();
+    const message = scheduleRestore(app.getPath('userData'), directory, name, filePath);
     return message === null ? { status: 'scheduled' } : { status: 'error', message };
   });
 
