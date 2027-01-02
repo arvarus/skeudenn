@@ -34,28 +34,42 @@ function readGif(bytes: Uint8Array, view: DataView): ImageSize | null {
   return bytes.length < 10 ? null : { width: view.getUint16(6, true), height: view.getUint16(8, true) };
 }
 
+/**
+ * Walks the marker segments as libjpeg does: whatever isn't a marker where one is expected (a segment length a
+ * little off, a stray byte) is skipped up to the next 0xFF, as are fill bytes and stuffed `FF 00`. The offset only
+ * moves forward, so a hostile buffer costs one pass.
+ */
 function readJpeg(bytes: Uint8Array, view: DataView): ImageSize | null {
   let offset = 2;
-  while (offset + 9 < bytes.length) {
-    if (bytes[offset] !== 0xff) {
+  for (;;) {
+    offset = bytes.indexOf(0xff, offset);
+    if (offset < 0) {
       return null;
     }
-    const marker = bytes[offset + 1]!;
-    if (marker === 0xff) {
-      offset += 1; // fill byte
-      continue;
+    while (bytes[offset] === 0xff) {
+      offset += 1;
+    }
+    const marker = bytes[offset];
+    offset += 1;
+    // The end of the data or of the image, the entropy-coded data (start of scan), which no size is read from,
+    // and a second start of image (an embedded picture reached by skipping), which libjpeg refuses.
+    if (marker === undefined || marker === 0xd8 || marker === 0xd9 || marker === 0xda) {
+      return null;
+    }
+    if (marker === 0x00 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) {
+      continue; // a stuffed byte, or a marker with no payload
     }
     // Start-of-frame markers (baseline, progressive…) carry the size; C4, C8 and CC don't.
     if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
-      return { height: view.getUint16(offset + 5), width: view.getUint16(offset + 7) };
+      return offset + 7 > bytes.length
+        ? null
+        : { height: view.getUint16(offset + 3), width: view.getUint16(offset + 5) };
     }
-    if (marker === 0xd8 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) {
-      offset += 2; // markers with no payload
-      continue;
+    if (offset + 2 > bytes.length) {
+      return null;
     }
-    offset += 2 + view.getUint16(offset + 2);
+    offset += Math.max(view.getUint16(offset), 2);
   }
-  return null;
 }
 
 function readWebp(bytes: Uint8Array, view: DataView): ImageSize | null {
