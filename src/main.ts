@@ -498,7 +498,11 @@ async function runStartup(
       const { resyncOnStartup, checkMissingFilesOnStartup } = settingsRepo.getAll();
       if (resyncOnStartup) {
         void tasks.run('start-up resynchronization', async () => {
-          const result = await resynchronizer.run(broadcastScanProgress, { removeMissing: false });
+          const result = await resynchronizer.run(broadcastScanProgress, {
+            removeMissing: false,
+            // For the check below, which is waiting for the lock by then (ignored when it is turned off).
+            onWalked: (files) => missingFiles.useWalk(files),
+          });
           logRunResult('start-up resynchronization', result);
           if (result.status === 'ok') startupOrganization.offer(result.organization);
         });

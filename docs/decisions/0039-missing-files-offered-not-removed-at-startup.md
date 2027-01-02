@@ -18,7 +18,7 @@ The start-up resynchronization only adds comics (`resyncLibrary()` with `removeM
 
 ## Consequences
 
-- A library on a slow share costs one directory listing per directory in the background; nothing is read, so no cloud placeholder is downloaded.
+- The check doesn't look again at the files the start-up resynchronization has just seen, when that run completed and no other run followed it; a file deleted between the two is only reported at the next start. Without such a run (`resyncOnStartup` off; run refused, stopped or failed), a library on a slow share costs one directory listing per directory in the background. Nothing is read, so no cloud placeholder is downloaded.
 - A comic moved by hand between library folders is added again by the resynchronization while its old entry is offered for removal; until the user confirms, both are listed.
 - A book whose own folder was deleted (the default layout of the organized folder keeps one per comic) counts as inaccessible, so it is not ticked.
 

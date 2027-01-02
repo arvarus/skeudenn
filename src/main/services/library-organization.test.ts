@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -22,6 +22,7 @@ import {
   NOTHING_ORGANIZED,
   type LibraryOrganizer,
 } from './library-organization';
+import { createMissingFilesCheck } from './missing-files';
 
 const roots: string[] = [];
 
@@ -389,6 +390,109 @@ describe('library organization and resynchronization', () => {
 
       mine.set('ignoreHiddenFolders', false);
       expect(await resync.run()).toMatchObject({ status: 'ok', added: 1 });
+    });
+
+    describe('handing its walk to the check for missing files', () => {
+      /** A check waiting for the run, and what it asks of the disk. */
+      function missingFilesCheck() {
+        const asked: string[] = [];
+        const check = createMissingFilesCheck({
+          repo,
+          decoder,
+          notify,
+          lock: organizer.lock,
+          announce: () => undefined,
+          fs: {
+            stat: (filePath) => (asked.push(filePath), stat(filePath)),
+            readdir: (directory) => (asked.push(directory), readdir(directory, { withFileTypes: true })),
+          },
+        });
+        return { check, asked };
+      }
+
+      /** Starts both as `main.ts` does. */
+      async function startUp(resync: ReturnType<typeof createResynchronizer>) {
+        const { check, asked } = missingFilesCheck();
+        const onWalked = vi.fn((files: ReadonlySet<string>) => check.useWalk(files));
+        const run = resync.run(undefined, { removeMissing: false, onWalked });
+        await Promise.all([run, check.check()]);
+        return { result: await run, check, asked, onWalked };
+      }
+
+      it('spares the check the books it walked, and never returns them', async () => {
+        const source = await folderWith(['a.cbz', 'sub/b.cbz']);
+        folders.add(source);
+        register(path.join(source, 'a.cbz'));
+
+        const { result, asked, onWalked } = await startUp(resynchronizer());
+
+        expect(result).toMatchObject({ status: 'ok', added: 1 });
+        expect(onWalked).toHaveBeenCalledTimes(1);
+        expect(asked).toEqual([]);
+        expect(JSON.stringify(result)).not.toContain('.cbz');
+      });
+
+      it('leaves the check to look at a comic the organization moved, where it is now', async () => {
+        const source = await folderWith(['a.cbz', 'b.cbz']);
+        const root = await folderWith([]);
+        folders.add(source);
+        register(path.join(source, 'b.cbz'));
+        configure('always', root);
+
+        const { result, check, asked } = await startUp(resynchronizer());
+
+        expect(result).toMatchObject({ status: 'ok', organization: { moved: 1 } });
+        const moved = repo.list().find((entry) => path.basename(entry.path) === 'a.cbz')!;
+        expect(moved.path.startsWith(root)).toBe(true);
+        expect(asked).toEqual([path.dirname(moved.path)]);
+        expect(check.take()).toBeNull();
+      });
+
+      it('lets the check look at everything when the run was stopped', async () => {
+        const source = await folderWith(['a.cbz']);
+        folders.add(source);
+        register(path.join(source, 'a.cbz'));
+        const resync = resynchronizer();
+        decoder.coverState.mockImplementationOnce(async () => {
+          expect(resync.cancel()).toBe(true);
+          return 'cover';
+        });
+
+        const { result, asked, onWalked } = await startUp(resync);
+
+        expect(result).toMatchObject({ status: 'ok', cancelled: true });
+        expect(onWalked).not.toHaveBeenCalled();
+        expect(asked).toEqual([source]);
+      });
+
+      it('lets the check look at everything when the run failed after its walk', async () => {
+        const source = await folderWith(['a.cbz']);
+        folders.add(source);
+        register(path.join(source, 'a.cbz'));
+        notify.mockImplementationOnce(() => {
+          throw new Error('disk I/O error');
+        });
+
+        const { result, asked, onWalked } = await startUp(resynchronizer());
+
+        expect(result.status).toBe('error');
+        expect(onWalked).not.toHaveBeenCalled();
+        expect(asked).toEqual([source]);
+      });
+
+      it('lets the check look at everything when the run was refused', async () => {
+        const source = await folderWith(['a.cbz']);
+        folders.add(source);
+        register(path.join(source, 'a.cbz'));
+        organizer.lock.tryStart('convert');
+        setTimeout(() => organizer.lock.end(), 5);
+
+        const { result, asked, onWalked } = await startUp(resynchronizer());
+
+        expect(result.status).toBe('error');
+        expect(onWalked).not.toHaveBeenCalled();
+        expect(asked).toEqual([source]);
+      });
     });
 
     it('removes the comics whose file is gone, with their thumbnail, and refreshes the reading lists', async () => {

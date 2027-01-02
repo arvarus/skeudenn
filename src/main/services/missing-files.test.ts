@@ -169,7 +169,7 @@ describe('createMissingFilesCheck', () => {
     const { check } = await setup(['here.cbz'], ['gone.cbz', path.join('gone-folder', 'lost.cbz')]);
     await check.check();
     expect(lines).toContainEqual(
-      expect.stringMatching(/^info main missing files check: deleted=1 inaccessible=1 files=3 in \d+ ms$/),
+      expect.stringMatching(/^info main missing files check: deleted=1 inaccessible=1 files=3 walked=0 looked=3 in \d+ ms$/),
     );
     expect(lines.join()).not.toContain('.cbz');
   });
@@ -277,5 +277,103 @@ describe('createMissingFilesCheck', () => {
     });
     await check.check();
     expect(free).toBe(true);
+  });
+});
+
+describe('the walk of the start-up resynchronization', () => {
+  /** A check over a real folder, with what it asks of the disk. */
+  async function setupSpied(files: string[], missing: string[]) {
+    const asked: string[] = [];
+    const fs: MissingFilesFs = {
+      stat: (filePath) => (asked.push(filePath), realFs.stat(filePath)),
+      readdir: (directory) => (asked.push(directory), realFs.readdir(directory)),
+    };
+    const context = await setup(files, missing, fs);
+    /** Runs the check behind a run that saw `walked`, `between` happening right after that run ends. */
+    const checkAfterWalk = async (walked: string[], between: () => void = () => undefined) => {
+      context.lock.tryStart('resync');
+      const done = context.check.check();
+      context.check.useWalk(new Set(walked.map((file) => path.join(context.root, file))));
+      context.lock.end();
+      between();
+      await done;
+    };
+    return { ...context, asked, checkAfterWalk };
+  }
+
+  it('asks nothing of the disk for the books it saw, and logs counts only', async () => {
+    const lines: string[] = [];
+    setDebugSink((_level, _source, message) => lines.push(message));
+    const { checkAfterWalk, asked, announce } = await setupSpied(['a.cbz', path.join('sub', 'b.cbz')], []);
+    await checkAfterWalk(['a.cbz', path.join('sub', 'b.cbz')]);
+    expect(asked).toEqual([]);
+    expect(announce).not.toHaveBeenCalled();
+    expect(lines).toContainEqual(
+      expect.stringMatching(/^missing files check: deleted=0 inaccessible=0 files=2 walked=2 looked=0 in \d+ ms$/),
+    );
+  });
+
+  it('still finds the missing books it did not see, with their kind', async () => {
+    const lost = path.join('gone-folder', 'lost.cbz');
+    const { checkAfterWalk, check, asked, root } = await setupSpied([path.join('sub', 'here.cbz')], ['gone.cbz', lost]);
+    await checkAfterWalk([path.join('sub', 'here.cbz')]);
+    const kinds = check.take()?.books.map((book) => [book.title, book.kind]);
+    expect(kinds?.sort()).toEqual([
+      ['gone', 'deleted'],
+      ['lost', 'inaccessible'],
+    ]);
+    expect(asked).not.toContain(path.join(root, 'sub'));
+  });
+
+  it('looks at everything when another run took the lock before the check could look', async () => {
+    const { checkAfterWalk, lock, check, root } = await setupSpied(['a.cbz'], []);
+    await checkAfterWalk(['a.cbz'], () => {
+      lock.tryStart('organize');
+      setTimeout(() => void rm(path.join(root, 'a.cbz')).then(() => lock.end()), 5);
+    });
+    expect(check.take()?.books).toMatchObject([{ title: 'a', kind: 'deleted' }]);
+  });
+
+  it('serves one check only, and is ignored when none is waiting', async () => {
+    const { checkAfterWalk, check, root } = await setupSpied(['a.cbz'], []);
+    await checkAfterWalk(['a.cbz']);
+    await rm(path.join(root, 'a.cbz'));
+    // No check waits for this one: nothing is kept for the next.
+    check.useWalk(new Set([path.join(root, 'a.cbz')]));
+    await check.check();
+    expect(check.take()?.books).toMatchObject([{ title: 'a', kind: 'deleted' }]);
+  });
+
+  it('looks at the disk again for what it found when a run starts while it looks', async () => {
+    let listings = 0;
+    const { check, lock, root } = await setup(['a.cbz'], ['back.cbz'], {
+      stat: realFs.stat,
+      readdir: async (directory) => {
+        const items = await realFs.readdir(directory);
+        listings += 1;
+        if (listings === 1) {
+          lock.tryStart('organize');
+          setTimeout(() => void writeFile(path.join(directory, 'back.cbz'), '').then(() => lock.end()), 5);
+        }
+        return items;
+      },
+    });
+    lock.tryStart('resync');
+    const done = check.check();
+    check.useWalk(new Set([path.join(root, 'a.cbz')]));
+    lock.end();
+    await done;
+    expect(check.take()).toBeNull();
+    expect(listings).toBe(2);
+  });
+
+  it('does not spare a chosen book the look before its removal', async () => {
+    const { checkAfterWalk, check, root, asked, id } = await setupSpied(['a.cbz'], ['gone.cbz']);
+    await checkAfterWalk(['a.cbz']);
+    const { token } = check.take()!;
+    await writeFile(path.join(root, 'gone.cbz'), '');
+    asked.length = 0;
+    expect(await check.remove(token, [id('gone.cbz')])).toEqual({ status: 'ok', removed: 0, kept: 1 });
+    expect(asked).toContain(root);
   });
 });

@@ -295,6 +295,18 @@ export function createLibraryOrganizer(
   };
 }
 
+/** How one resynchronization differs from the one the user starts. */
+export interface ResyncOptions {
+  /** False for the run started at launch (ADR 0039): nothing is removed. True by default. */
+  removeMissing?: boolean;
+  /**
+   * Given the absolute path of every comic the walks saw, once the run is complete (organization included)
+   * and while it still holds the lock. Not called for a run refused, stopped or failed. The paths are those of
+   * the walk: a comic the organization moved afterwards is listed where it was.
+   */
+  onWalked?: (files: ReadonlySet<string>) => void;
+}
+
 /** Everything a resynchronization needs; built once in `main.ts`. */
 export interface Resynchronizer {
   /**
@@ -303,7 +315,7 @@ export interface Resynchronizer {
    * one resolves to an error result. With `removeMissing` false (the run started at launch, ADR 0039)
    * nothing is removed: the missing files are offered to the user by `MissingFilesCheck`.
    */
-  run(onProgress?: (progress: ScanProgress) => void, options?: { removeMissing?: boolean }): Promise<ResyncResult>;
+  run(onProgress?: (progress: ScanProgress) => void, options?: ResyncOptions): Promise<ResyncResult>;
   /**
    * Stops the run in progress between two files (through the shared lock, see `LibraryRunLock.cancel()`);
    * it then resolves with `cancelled`, keeping what it did. False when no resynchronization is running.
@@ -332,7 +344,7 @@ export function createResynchronizer(
   let running = false;
   let latest: ScanProgress | null = null;
   return {
-    async run(onProgress = () => undefined, { removeMissing = true } = {}) {
+    async run(onProgress = () => undefined, { removeMissing = true, onWalked } = {}) {
       const signal = organizer.lock.tryStart('resync');
       if (!signal) return { status: 'error', message: organizer.lock.busyMessage() };
       running = true;
@@ -392,6 +404,7 @@ export function createResynchronizer(
           notify({ scope: 'readingLists' });
           await Promise.all(summary.removedEntries.map((entry) => decoder.removeThumbnail(entry.path).catch(() => undefined)));
         }
+        if (!summary.cancelled) onWalked?.(summary.walkedFiles);
         return {
           status: 'ok',
           added: summary.added,
