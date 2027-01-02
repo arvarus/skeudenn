@@ -1,5 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { BUSY_TIMEOUT_MS, PAGE_CACHE_KIB, configureConnection, migrate } from './schema';
 
@@ -215,6 +215,24 @@ describe('migration 13 (a smaller credits table)', () => {
     migrate(db);
 
     expect(credits(db)).toEqual(before);
+  });
+
+  // The plan rather than a duration: looking `credits` up by its key for every pair of a book and a person took
+  // 16 s on a real library, and the planner chooses so without any row in the tables.
+  it('copies the credits by reading them once', () => {
+    const exec = vi.spyOn(DatabaseSync.prototype, 'exec');
+    migrate(beforeRebuild());
+    const statements = exec.mock.calls.flatMap(([sql]) => sql.split(';'));
+    exec.mockRestore();
+    const statement = (start: string) => statements.find((sql) => sql.trim().startsWith(start)) ?? '';
+    const db = beforeRebuild();
+    db.exec(statement('CREATE TABLE credits_v13'));
+
+    const plan = db.prepare(`EXPLAIN QUERY PLAN ${statement('INSERT INTO credits_v13')}`).all() as { detail: string }[];
+
+    expect(plan.map((step) => step.detail).filter((detail) => /^(SCAN|SEARCH) credits/.test(detail))).toEqual([
+      'SCAN credits',
+    ]);
   });
 
   it('says to compact an upgraded database once, and never a fresh one', () => {
