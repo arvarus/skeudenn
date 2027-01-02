@@ -1,5 +1,5 @@
 import { fileURLToPath } from 'node:url';
-import { defineConfig } from 'vitest/config';
+import { configDefaults, defineConfig } from 'vitest/config';
 
 // https://vitest.dev/config
 export default defineConfig({
@@ -10,5 +10,8 @@ export default defineConfig({
   },
   test: {
     environment: 'node',
+    // Agents' git worktrees are full copies of the project. The pattern is relative to the
+    // root, so a worktree still runs its own tests.
+    exclude: [...configDefaults.exclude, '.claude/worktrees/**'],
   },
 });
