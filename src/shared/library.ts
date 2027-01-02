@@ -563,10 +563,11 @@ export type MergeFoldersResult = { status: 'ok'; folders: MergeFolder[] } | { st
 
 /**
  * Result of `library.analyzeMerge()`: of the folder's books, how many have one twin in the organized folder (same
- * file name, case ignored, and same size), how many have none and how many could be several (left untouched).
+ * file name, case ignored, and same size), how many have none, how many could be several and how many only have
+ * a copy whose file is gone (all three left untouched).
  */
 export type MergeAnalysisResult =
-  | { status: 'ok'; token: string; matched: number; unmatched: number; ambiguous: number }
+  | { status: 'ok'; token: string; matched: number; unmatched: number; ambiguous: number; missing: number }
   | { status: 'error'; message: string };
 
 /** Result of `library.mergeFolder()`. */
@@ -577,9 +578,9 @@ export type MergeFolderResult =
       merged: number;
       /** The books still in the old folder. */
       remaining: number;
-      /** The folder is no longer watched by anyone (nothing remained in it). */
+      /** The folder is no longer watched by anyone (something was merged): those who watched it still see what remains. */
       unwatched: boolean;
-      /** A watched folder contains the old one, so a resynchronization can still add its files back. */
+      /** A watched folder contains the old one, so a resynchronization would add the merged books again. */
       stillWalked: boolean;
       /** The database couldn't be compacted (the merge is done all the same). */
       compactionFailed: boolean;

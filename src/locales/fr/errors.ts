@@ -58,6 +58,8 @@ const errors: Translation<typeof en> = {
     mergeRunning: 'Une fusion de dossier copié est déjà en cours.',
     mergeExpired: 'Cette analyse n’est plus valable : analysez à nouveau le dossier.',
     mergeNoBackup: 'Rien n’a été fusionné, car la base de données n’a pas pu être sauvegardée au préalable. {{message}}',
+    mergeFailedUnwatched_one: 'La fusion s’est arrêtée après {{count}} livre : {{message}} Plus aucun utilisateur ne surveille l’ancien dossier : analysez-le à nouveau pour fusionner le reste.',
+    mergeFailedUnwatched_other: 'La fusion s’est arrêtée après {{count}} livres : {{message}} Plus aucun utilisateur ne surveille l’ancien dossier : analysez-le à nouveau pour fusionner le reste.',
     mergeFailed_one: 'La fusion s’est arrêtée après {{count}} livre : {{message}}',
     mergeFailed_other: 'La fusion s’est arrêtée après {{count}} livres : {{message}}',
     organizeRunning: 'Une autre opération sur les fichiers de la bibliothèque (ajout, resynchronisation ou organisation) est déjà en cours.',

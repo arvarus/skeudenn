@@ -299,12 +299,12 @@ describe('a run sent to the background', () => {
 
 describe('MergeFolderDialog', () => {
   it('analyzes the chosen folder, then merges what was analyzed and reports', async () => {
-    const analyzeMerge = vi.fn(async () => ({ status: 'ok' as const, token: 't1', matched: 2, unmatched: 1, ambiguous: 0 }));
+    const analyzeMerge = vi.fn(async () => ({ status: 'ok' as const, token: 't1', matched: 2, unmatched: 1, ambiguous: 0, missing: 1 }));
     const mergeFolder = vi.fn(async () => ({
       status: 'ok' as const,
       merged: 2,
       remaining: 1,
-      unwatched: false,
+      unwatched: true,
       stillWalked: false,
       compactionFailed: false,
       cancelled: false,
@@ -319,6 +319,7 @@ describe('MergeFolderDialog', () => {
     expect(analyzeMerge).toHaveBeenCalledWith('f1');
     expect(await screen.findByText(/2 livres ont une seule copie/)).toBeTruthy();
     expect(screen.getByText(/1 livre n’a pas de copie/)).toBeTruthy();
+    expect(screen.getByText(/La copie de 1 livre n’a plus de fichier/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Fusionner' }));
     expect(mergeFolder).toHaveBeenCalledWith('t1');
     expect(await screen.findByText('2 livres fusionnés')).toBeTruthy();

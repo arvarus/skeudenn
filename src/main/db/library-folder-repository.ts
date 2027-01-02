@@ -145,6 +145,15 @@ export class LibraryFolderRepository implements FolderSettingCodec {
     return rows.map((row) => row.folder_id);
   }
 
+  /** Who watches which folder, every user included. */
+  watches(): { userId: string; folderId: string }[] {
+    const rows = this.db.prepare('SELECT user_id, folder_id FROM user_library_folders').all() as {
+      user_id: string;
+      folder_id: string;
+    }[];
+    return rows.map((row) => ({ userId: row.user_id, folderId: row.folder_id }));
+  }
+
   /** Stops watching these folders for every user. The folder records are kept (see `remove()`). */
   unwatchForEveryone(ids: readonly string[]): void {
     withTransaction(this.db, () => {

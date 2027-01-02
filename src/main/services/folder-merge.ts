@@ -23,6 +23,8 @@ import type { SettingsRepository } from '../db/settings-repository';
 import { describeError, logDebug } from '../logging/debug-log';
 import { isInside } from '../path-containment';
 import type { LibraryNotifier, LibraryRunLock } from './library-organization';
+import { findMissingFiles, type MissingFilesFs } from './missing-files';
+import { organizedFolderProblem } from './organized-folder';
 
 /** At most this many books per transaction. */
 const BATCH_SIZE = 100;
@@ -45,6 +47,12 @@ export interface CopyMatches {
   unmatched: number;
   /** The books of the old folder that could match several books, or share their only copy. */
   ambiguous: number;
+}
+
+/** {@link CopyMatches} once the copies whose file is gone are left out. */
+interface Comparison extends CopyMatches {
+  /** The books of the old folder whose copies all lack their file (not counted in `unmatched`). */
+  missing: number;
 }
 
 /** Whether a book's file is inside one of the folders of `side`, by its stored form or by its path here. */
@@ -110,6 +118,8 @@ export interface FolderMergerDependencies {
   backup: () => Promise<BackupResult>;
   /** Compacts the database (`VACUUM`). Synchronous. */
   compact: () => void;
+  /** How the copies are looked for on disk (listings and `stat` only); Node's by default. */
+  fs?: MissingFilesFs;
   /** Gives the event loop back between two batches. */
   pause?: () => Promise<void>;
   /** Books per transaction. */
@@ -120,8 +130,11 @@ export interface FolderMergerDependencies {
 export interface FolderMerger {
   /** The old folders that have books to merge. An error when the organized library is off. */
   folders(): MergeFoldersResult;
-  /** Compares the books of the folder `folderId` with those of the organized folder, writing nothing. */
-  analyze(folderId: string): MergeAnalysisResult;
+  /**
+   * Compares the books of the folder `folderId` with those of the organized folder whose file is there, writing
+   * nothing. An error when the organized folder is unreachable.
+   */
+  analyze(folderId: string): Promise<MergeAnalysisResult>;
   /**
    * Merges the pairs of an analysis that still hold, after a backup of the database. Holds the shared lock,
    * whose `cancel()` stops it before its next book; a token works once.
@@ -148,6 +161,7 @@ export function createFolderMerger({
   lock,
   backup,
   compact,
+  fs,
   pause = () => new Promise<void>((resolve) => setTimeout(resolve, 0)),
   batchSize = BATCH_SIZE,
 }: FolderMergerDependencies): FolderMerger {
@@ -160,13 +174,15 @@ export function createFolderMerger({
     return records.find((record) => record.id === id) ?? null;
   };
 
+  /** The ids of `top` and of the folders at the same place or inside it. */
+  const idsIn = (records: readonly FolderRecord[], top: FolderRecord) =>
+    new Set(records.filter((record) => record.id === top.id || within(top.location, record.location)).map((r) => r.id));
+
   /** The sides for the old folder `folder`; null when it is the organized folder or inside it. */
   const sidesOf = (records: readonly FolderRecord[], organized: FolderRecord, folder: FolderRecord): Sides | null => {
     if (folder.id === organized.id || within(organized.location, folder.location)) return null;
-    const idsIn = (top: FolderRecord) =>
-      new Set(records.filter((record) => record.id === top.id || within(top.location, record.location)).map((r) => r.id));
-    const organizedIds = idsIn(organized);
-    const oldIds = new Set([...idsIn(folder)].filter((id) => !organizedIds.has(id)));
+    const organizedIds = idsIn(records, organized);
+    const oldIds = new Set([...idsIn(records, folder)].filter((id) => !organizedIds.has(id)));
     return {
       old: { ids: oldIds, location: folder.location },
       organized: { ids: organizedIds, location: organized.location },
@@ -186,25 +202,62 @@ export function createFolderMerger({
     return sides ? { sides } : { error: t('errors:library.unknownFolder') };
   };
 
-  const compare = (sides: Sides): CopyMatches => {
-    const files = repo.mergeFiles();
-    return matchCopies(
-      oldBooks(sides, files),
-      files.filter((file) => isUnder(sides.organized, file)),
-    );
+  /** Why the organized folder can't be looked into, translated; null when it can. */
+  const problem = () => {
+    const { libraryOrganization, libraryOrganizationFolder } = settings.getAll();
+    return organizedFolderProblem(libraryOrganization, libraryOrganizationFolder);
   };
 
-  /** What follows the merges: the old folder's watch, the thumbnails, the compaction, the views. */
+  const compare = async (sides: Sides): Promise<Comparison> => {
+    const files = repo.mergeFiles();
+    const old = oldBooks(sides, files);
+    const wanted = new Set(old.map(copyKey));
+    const copies = files.filter((file) => {
+      const key = copyKey(file);
+      return key !== null && wanted.has(key) && isUnder(sides.organized, file);
+    });
+    // A copy whose file is gone would take the user's data away from the file still there.
+    const gone = await findMissingFiles(copies, fs);
+    const present = copies.filter((file) => !gone.has(file.id) && !file.path.startsWith(ROOT_PREFIX));
+    const recorded = new Set(copies.map(copyKey));
+    const found = new Set(present.map(copyKey));
+    const missing = old.filter((file) => {
+      const key = copyKey(file);
+      return key !== null && recorded.has(key) && !found.has(key);
+    }).length;
+    const matches = matchCopies(old, present);
+    return { ...matches, unmatched: matches.unmatched - missing, missing };
+  };
+
+  /**
+   * Every user who watched the old folder, or one inside it, keeps seeing the books they saw there, as books
+   * they added; the folder is then watched by nobody, so a resynchronization doesn't add the merged files back.
+   * Runs in the transaction of the first merges: either both happen or neither.
+   */
+  const release = (sides: Sides) => {
+    const records = folders.records();
+    const files = oldBooks(sides, repo.mergeFiles());
+    for (const { userId, folderId } of folders.watches()) {
+      const record = records.find((candidate) => candidate.id === folderId);
+      if (!record || !sides.old.ids.has(folderId)) continue;
+      const watched = { ids: idsIn(records, record), location: record.location };
+      for (const file of files) {
+        if (isUnder(watched, file)) repo.claim(file.id, userId);
+      }
+    }
+    folders.unwatchForEveryone([...sides.old.ids]);
+  };
+
+  /** What follows the merges: the counts, the thumbnails, the compaction. */
   const finish = (sides: Sides, merged: number) => {
     const remaining = oldBooks(sides, repo.mergeFiles()).length;
-    const unwatched = remaining === 0;
-    if (unwatched) folders.unwatchForEveryone([...sides.old.ids]);
-    const watched = new Set(folders.watchedIds());
-    const stillWalked = folders
-      .records()
-      .some((record) => watched.has(record.id) && isInside(record.location, sides.old.location));
+    let stillWalked = false;
     let compactionFailed = false;
     if (merged > 0) {
+      const watched = new Set(folders.watches().map((watch) => watch.folderId));
+      stillWalked = folders
+        .records()
+        .some((record) => watched.has(record.id) && isInside(record.location, sides.old.location));
       // Their files stay, but their cached covers belong to no book any more.
       void decoder.pruneThumbnails(repo.paths()).catch(() => undefined);
       try {
@@ -214,7 +267,13 @@ export function createFolderMerger({
         logDebug('warn', 'main', `could not compact the database: ${describeError(error)}`);
       }
     }
-    return { remaining, unwatched, stillWalked, compactionFailed };
+    return { remaining, unwatched: merged > 0, stillWalked, compactionFailed };
+  };
+
+  const failed = (merged: number, error: unknown): MergeFolderResult => {
+    logDebug('warn', 'main', `merge of a copied folder failed: ${describeError(error)}`);
+    const key = merged > 0 ? 'errors:library.mergeFailedUnwatched' : 'errors:library.mergeFailed';
+    return { status: 'error', message: t(key, { count: merged, message: errorText(error) }) };
   };
 
   return {
@@ -235,14 +294,16 @@ export function createFolderMerger({
       return { status: 'ok', folders: listed };
     },
 
-    analyze(folderId) {
+    async analyze(folderId) {
       const resolved = resolve(folderId);
       if ('error' in resolved) return { status: 'error', message: resolved.error };
-      const { pairs, unmatched, ambiguous } = compare(resolved.sides);
+      const refusal = await problem();
+      if (refusal) return { status: 'error', message: refusal };
+      const { pairs, unmatched, ambiguous, missing } = await compare(resolved.sides);
       const token = randomUUID();
       analyses.set(token, { folderId, pairs });
       if (analyses.size > MAX_ANALYSES) analyses.delete(analyses.keys().next().value as string);
-      return { status: 'ok', token, matched: pairs.length, unmatched, ambiguous };
+      return { status: 'ok', token, matched: pairs.length, unmatched, ambiguous, missing };
     },
 
     async merge(token, onProgress = () => undefined) {
@@ -255,6 +316,8 @@ export function createFolderMerger({
         if (!analysis) return { status: 'error', message: t('errors:library.mergeExpired') };
         const before = resolve(analysis.folderId);
         if ('error' in before) return { status: 'error', message: before.error };
+        const refusal = await problem();
+        if (refusal) return { status: 'error', message: refusal };
 
         const copy = await backup();
         if (copy.status === 'error') {
@@ -265,8 +328,9 @@ export function createFolderMerger({
         const resolved = resolve(analysis.folderId);
         if ('error' in resolved) return { status: 'error', message: resolved.error };
         const { sides } = resolved;
-        const holding = new Set(compare(sides).pairs.map((pair) => `${pair.keepId} ${pair.dropId}`));
+        const holding = new Set((await compare(sides)).pairs.map((pair) => `${pair.keepId} ${pair.dropId}`));
         const pairs = analysis.pairs.filter((pair) => holding.has(`${pair.keepId} ${pair.dropId}`));
+        // Progress names the copies: unlike an old book, every user sees the organized folder.
         const files = new Map(repo.mergeFiles().map((file) => [file.id, file.path]));
 
         let next = 0;
@@ -276,7 +340,7 @@ export function createFolderMerger({
             phase: 'importing',
             processed: next,
             total: pairs.length,
-            currentFile: files.get(pairs[next].dropId) ?? '',
+            currentFile: files.get(pairs[next].keepId) ?? '',
           });
           await pause();
           if (signal.aborted) break;
@@ -287,6 +351,7 @@ export function createFolderMerger({
               pairs,
               next,
               () => !signal.aborted && ++count < batchSize && performance.now() - started < BATCH_MS,
+              merged === 0 ? () => release(sides) : undefined,
             );
             next = batch.next;
             merged += batch.merged.length;
@@ -296,17 +361,10 @@ export function createFolderMerger({
           }
         }
         const cancelled = failure === null && next < pairs.length;
-        if (failure) {
-          logDebug('warn', 'main', `merge of a copied folder failed: ${describeError(failure.error)}`);
-          return {
-            status: 'error',
-            message: t('errors:library.mergeFailed', { count: merged, message: errorText(failure.error) }),
-          };
-        }
+        if (failure) return failed(merged, failure.error);
         return { status: 'ok', merged, cancelled, ...finish(sides, merged) };
       } catch (error) {
-        logDebug('warn', 'main', `merge of a copied folder failed: ${describeError(error)}`);
-        return { status: 'error', message: t('errors:library.mergeFailed', { count: merged, message: errorText(error) }) };
+        return failed(merged, error);
       } finally {
         // The batches committed stay, whatever happened next.
         if (merged > 0) {

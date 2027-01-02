@@ -12,7 +12,7 @@ import type { MergeFolder } from '@/shared/library';
 /** Where the dialog is: choosing the folder, confirming what the analysis found, or at the end. */
 type Stage =
   | { name: 'choose' }
-  | { name: 'found'; token: string; matched: number; unmatched: number; ambiguous: number }
+  | { name: 'found'; token: string; matched: number; unmatched: number; ambiguous: number; missing: number }
   | { name: 'report'; cancelled: boolean; summary: string[] };
 
 /** What the dialog shows, kept in the run store. */
@@ -64,9 +64,9 @@ export function MergeFolderDialog({ onClose }: ActionDialogProps) {
         if (!outcome.ok) return settleFailed(view, tCommon('run.failed'));
         const answer = outcome.value;
         if (answer.status === 'error') return settleFailed(view, answer.message);
-        const { token, matched, unmatched, ambiguous } = answer;
+        const { token, matched, unmatched, ambiguous, missing } = answer;
         return {
-          view: { ...view, stage: { name: 'found', token, matched, unmatched, ambiguous } },
+          view: { ...view, stage: { name: 'found', token, matched, unmatched, ambiguous, missing } },
           outcome: { status: 'review', message: t('mergeFolderMatched', { count: matched }) },
         };
       },
@@ -140,6 +140,7 @@ export function MergeFolderDialog({ onClose }: ActionDialogProps) {
           <p>{stage.matched > 0 ? t('mergeFolderMatched', { count: stage.matched }) : t('mergeFolderNothing')}</p>
           {stage.unmatched > 0 && <p>{t('mergeFolderUnmatched', { count: stage.unmatched })}</p>}
           {stage.ambiguous > 0 && <p>{t('mergeFolderAmbiguous', { count: stage.ambiguous })}</p>}
+          {stage.missing > 0 && <p>{t('mergeFolderMissing', { count: stage.missing })}</p>}
         </div>
       )}
       {stage.name === 'report' && <RunReport cancelled={stage.cancelled} summary={stage.summary} />}

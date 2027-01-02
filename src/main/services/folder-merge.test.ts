@@ -1,6 +1,8 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { BackupResult } from '../../shared/data';
 import { applyLanguage } from '../../shared/i18n';
@@ -50,8 +52,9 @@ describe('matchCopies', () => {
 });
 
 describe('createFolderMerger', () => {
-  const OLD = path.resolve('/library/old');
-  const ORGANIZED = path.resolve('/nas/organized');
+  let root: string;
+  let OLD: string;
+  let ORGANIZED: string;
 
   let db: DatabaseSync;
   let user: string;
@@ -63,6 +66,10 @@ describe('createFolderMerger', () => {
   let other: string;
 
   beforeEach(() => {
+    root = mkdtempSync(path.join(tmpdir(), 'skeudenn-merge-'));
+    OLD = path.join(root, 'library', 'old');
+    ORGANIZED = path.join(root, 'nas', 'organized');
+    mkdirSync(ORGANIZED, { recursive: true });
     db = new DatabaseSync(':memory:');
     migrate(db);
     user = 'default';
@@ -83,8 +90,14 @@ describe('createFolderMerger', () => {
     settings.set('libraryOrganization', 'ask');
   });
 
-  function add(folder: string, name: string, size = 100, pages = 10): string {
+  afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+  function add(folder: string, name: string, size = 100, pages = 10, onDisk = true): string {
     const filePath = path.join(folder, name);
+    if (onDisk) {
+      mkdirSync(folder, { recursive: true });
+      writeFileSync(filePath, 'x');
+    }
     repo.register(filePath, path.parse(name).name, pages, pages, size);
     return repo.idOfPath(filePath)!;
   }
@@ -113,10 +126,10 @@ describe('createFolderMerger', () => {
     return { merger, notify, lock, decoder, backup, compact };
   }
 
-  function analyze(merger: ReturnType<typeof setup>['merger']) {
+  async function analyze(merger: ReturnType<typeof setup>['merger']) {
     const listed = merger.folders();
     if (listed.status !== 'ok') throw new Error(listed.message);
-    const result = merger.analyze(listed.folders[0].id);
+    const result = await merger.analyze(listed.folders[0].id);
     if (result.status !== 'ok') throw new Error(result.message);
     return result;
   }
@@ -125,11 +138,11 @@ describe('createFolderMerger', () => {
     add(OLD, 'a.cbz');
     add(ORGANIZED, 'a.cbz');
     user = other;
-    const theirs = path.resolve('/library/theirs');
+    const theirs = path.join(root, 'library', 'theirs');
     folders.add(theirs);
     add(theirs, 'b.cbz');
     user = 'default';
-    const unwatched = path.resolve('/library/forgotten');
+    const unwatched = path.join(root, 'library', 'forgotten');
     folders.add(unwatched);
     add(unwatched, 'c.cbz');
     folders.remove(unwatched);
@@ -174,7 +187,7 @@ describe('createFolderMerger', () => {
     const { merger, notify, backup, compact, decoder, lock } = setup();
     const progress: ScanProgress[] = [];
 
-    const analysis = analyze(merger);
+    const analysis = await analyze(merger);
     expect(analysis).toMatchObject({ matched: 2, unmatched: 0, ambiguous: 0 });
     expect(backup).not.toHaveBeenCalled();
     const result = await merger.merge(analysis.token, (event) => progress.push(event));
@@ -213,16 +226,126 @@ describe('createFolderMerger', () => {
     expect(repo.get(copy)).toMatchObject({ currentPage: 3, rating: 4 });
   });
 
-  it('keeps the folder watched while books remain in it', async () => {
+  it('stops watching the folder although books remain, which its watchers still see', async () => {
     add(OLD, 'a.cbz');
     add(ORGANIZED, 'a.cbz');
-    add(OLD, 'alone.cbz');
+    const alone = add(OLD, 'alone.cbz', 3);
+    const nested = path.join(OLD, 'nested');
+    user = other;
+    folders.add(nested);
+    const theirs = add(nested, 'theirs.cbz', 4);
+    user = 'default';
+    repo.adoptRoots();
     const { merger } = setup();
 
-    const result = await merger.merge(analyze(merger).token);
+    const result = await merger.merge((await analyze(merger)).token);
 
-    expect(result).toMatchObject({ merged: 1, remaining: 1, unwatched: false });
+    expect(result).toMatchObject({ merged: 1, remaining: 2, unwatched: true });
+    expect(folders.watches().filter((watch) => watch.folderId !== folders.organizedId())).toEqual([]);
+    expect(repo.get(alone)).not.toBeNull();
+    expect(repo.get(theirs)).not.toBeNull();
+    user = other;
+    // Only what they saw through the folder they watched.
+    expect(repo.get(theirs)).not.toBeNull();
+    expect(repo.get(alone)).toBeNull();
+  });
+
+  it('touches no watch when nothing is merged', async () => {
+    add(OLD, 'a.cbz');
+    const gone = add(ORGANIZED, 'a.cbz');
+    const { merger, compact } = setup();
+    const { token } = await analyze(merger);
+    repo.remove(gone);
+
+    expect(await merger.merge(token)).toMatchObject({ merged: 0, remaining: 1, unwatched: false, stillWalked: false });
     expect(folders.list()).toContain(OLD);
+    expect(compact).not.toHaveBeenCalled();
+  });
+
+  it('leaves the folder unwatched and listed when the run fails after a first batch', async () => {
+    for (const [name, size] of [['a.cbz', 1], ['b.cbz', 2]] as const) {
+      add(OLD, name, size);
+      add(ORGANIZED, name, size);
+    }
+    const original = repo.mergeBatch.bind(repo);
+    let calls = 0;
+    vi.spyOn(repo, 'mergeBatch').mockImplementation((...parameters) => {
+      if (++calls === 2) throw new Error('dropped');
+      return original(...parameters);
+    });
+    const { merger, notify } = setup({ batchSize: 1 });
+
+    const result = await merger.merge((await analyze(merger)).token);
+
+    expect(result).toMatchObject({ status: 'error', message: expect.stringContaining('No user watches') });
+    expect(folders.list()).not.toContain(OLD);
+    const listed = merger.folders();
+    expect(listed.status === 'ok' && listed.folders.map((folder) => folder.books)).toEqual([1]);
+    expect(notify).toHaveBeenCalled();
+  });
+
+  it('never merges into a copy whose file is gone', async () => {
+    const stale = add(OLD, 'a.cbz', 1);
+    add(ORGANIZED, 'a.cbz', 1, 10, false);
+    add(OLD, 'b.cbz', 2);
+    add(path.join(ORGANIZED, 'gone'), 'b.cbz', 2, 10, false);
+    const live = add(ORGANIZED, 'b.cbz', 2);
+    const { merger } = setup();
+
+    const analysis = await analyze(merger);
+
+    expect(analysis).toMatchObject({ matched: 1, unmatched: 0, ambiguous: 0, missing: 1 });
+    await merger.merge(analysis.token);
+    const left = repo.mergeFiles().map((entry) => entry.id);
+    expect(left).toContain(stale);
+    expect(left).toContain(live);
+  });
+
+  it('drops a pair whose copy lost its file since the analysis', async () => {
+    add(OLD, 'a.cbz');
+    add(ORGANIZED, 'a.cbz');
+    const { merger } = setup();
+    const { token } = await analyze(merger);
+    rmSync(path.join(ORGANIZED, 'a.cbz'));
+
+    expect(await merger.merge(token)).toMatchObject({ merged: 0, unwatched: false });
+    expect(repo.mergeFiles()).toHaveLength(2);
+  });
+
+  it('is refused while the organized folder can’t be reached', async () => {
+    add(OLD, 'a.cbz');
+    add(ORGANIZED, 'a.cbz');
+    const { merger, backup } = setup();
+    const { token } = await analyze(merger);
+    rmSync(ORGANIZED, { recursive: true });
+
+    const listed = merger.folders();
+    const id = listed.status === 'ok' ? listed.folders[0].id : '';
+    expect(await merger.analyze(id)).toMatchObject({ status: 'error', message: expect.stringContaining('organized') });
+    expect(await merger.merge(token)).toMatchObject({ status: 'error' });
+    expect(backup).not.toHaveBeenCalled();
+  });
+
+  it('reports the copies’ paths, never the old books’', async () => {
+    add(OLD, 'a.cbz');
+    add(ORGANIZED, 'a.cbz');
+    const { merger } = setup();
+    const progress: ScanProgress[] = [];
+
+    await merger.merge((await analyze(merger)).token, (event) => progress.push(event));
+
+    expect(progress[0].currentFile).toBe(path.join(ORGANIZED, 'a.cbz'));
+  });
+
+  it('keeps the page reached when the copy’s page count is unknown', async () => {
+    const old = add(OLD, 'a.cbz', 100, 10);
+    const copy = add(ORGANIZED, 'a.cbz', 100, 0);
+    repo.updateProgress(old, 7);
+    const { merger } = setup();
+
+    await merger.merge((await analyze(merger)).token);
+
+    expect(db.prepare('SELECT current_page FROM user_books WHERE library_id = ?').get(copy)).toEqual({ current_page: 7 });
   });
 
   it('handles an organized folder inside the old one', async () => {
@@ -231,7 +354,7 @@ describe('createFolderMerger', () => {
     const copy = add(path.join(OLD, 'organized'), 'a.cbz');
     const { merger } = setup();
 
-    const result = await merger.merge(analyze(merger).token);
+    const result = await merger.merge((await analyze(merger)).token);
 
     expect(result).toMatchObject({ merged: 1, remaining: 0, unwatched: true });
     expect(repo.mergeFiles().map((entry) => entry.id)).toEqual([copy]);
@@ -244,7 +367,7 @@ describe('createFolderMerger', () => {
     const { merger } = setup();
     const listed = merger.folders();
     const old = listed.status === 'ok' ? listed.folders.find((folder) => folder.path === OLD)! : null;
-    const analysis = merger.analyze(old!.id);
+    const analysis = await merger.analyze(old!.id);
     if (analysis.status !== 'ok') throw new Error(analysis.message);
 
     expect(await merger.merge(analysis.token)).toMatchObject({ merged: 1, stillWalked: true });
@@ -263,9 +386,9 @@ describe('createFolderMerger', () => {
       },
     });
 
-    const result = await context.merger.merge(analyze(context.merger).token);
+    const result = await context.merger.merge((await analyze(context.merger)).token);
 
-    expect(result).toMatchObject({ merged: 1, remaining: 2, unwatched: false, cancelled: true });
+    expect(result).toMatchObject({ merged: 1, remaining: 2, unwatched: true, cancelled: true });
     expect(repo.mergeFiles()).toHaveLength(5);
     expect(context.compact).toHaveBeenCalledTimes(1);
     expect(context.lock.busy()).toBe(false);
@@ -276,7 +399,7 @@ describe('createFolderMerger', () => {
     add(ORGANIZED, 'a.cbz');
     const { merger, notify, compact } = setup({ backup: async () => ({ status: 'error', message: 'disk full' }) });
 
-    const result = await merger.merge(analyze(merger).token);
+    const result = await merger.merge((await analyze(merger)).token);
 
     expect(result).toMatchObject({ status: 'error', message: expect.stringContaining('disk full') });
     expect(repo.mergeFiles()).toHaveLength(2);
@@ -291,7 +414,7 @@ describe('createFolderMerger', () => {
     add(OLD, 'b.cbz', 5);
     add(ORGANIZED, 'b.cbz', 5);
     const { merger } = setup();
-    const { token } = analyze(merger);
+    const { token } = await analyze(merger);
     repo.remove(gone);
     // Appeared since the analysis: not part of it.
     add(OLD, 'c.cbz', 6);
@@ -305,7 +428,7 @@ describe('createFolderMerger', () => {
     add(OLD, 'a.cbz');
     add(ORGANIZED, 'a.cbz');
     const { merger, lock, backup } = setup();
-    const { token } = analyze(merger);
+    const { token } = await analyze(merger);
     lock.tryStart('resync');
 
     expect(await merger.merge(token)).toMatchObject({ status: 'error' });
@@ -323,7 +446,7 @@ describe('createFolderMerger', () => {
       },
     });
 
-    expect(await merger.merge(analyze(merger).token)).toMatchObject({ status: 'ok', merged: 1, compactionFailed: true });
+    expect(await merger.merge((await analyze(merger)).token)).toMatchObject({ status: 'ok', merged: 1, compactionFailed: true });
   });
 
   it('compacts a real database', async () => {
@@ -331,6 +454,6 @@ describe('createFolderMerger', () => {
     add(ORGANIZED, 'a.cbz');
     const { merger } = setup({ compact: () => db.exec('VACUUM') });
 
-    expect(await merger.merge(analyze(merger).token)).toMatchObject({ compactionFailed: false });
+    expect(await merger.merge((await analyze(merger)).token)).toMatchObject({ compactionFailed: false });
   });
 });

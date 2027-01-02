@@ -9,13 +9,14 @@ A library copied from a local folder to a network share, which then became the o
 
 ## Decision
 
-- A user-started action of Paramètres › Organisation merges the entries of one chosen library folder (named by its id, [ADR 0009](./0009-ipc-argument-validation.md)) into those of the organized folder. It covers every entry, whoever sees it.
-- Two entries are the same book when they have the same file name (case ignored) and the same recorded `file_size`, and only when each has exactly one such counterpart. Nothing is read from disk: the comparison is quick on a share and never downloads a cloud file.
+- A user-started action of Paramètres › Organisation merges the entries of one chosen library folder (named by its id, [ADR 0009](./0009-ipc-argument-validation.md)) into those of the organized folder. It covers every entry, whoever sees it, and the folder list deliberately shows every library folder holding books, including those only other users watch: the old folder often belongs to another profile.
+- Two entries are the same book when they have the same file name (case ignored) and the same recorded `file_size`, and only when each has exactly one such counterpart. No file is read: the copies are only looked for in directory listings (as the check for missing files does, [ADR 0039](./0039-missing-files-offered-not-removed-at-startup.md)), so that a stale entry never takes the data away from a file still there, and no cloud file is downloaded. An unreachable organized folder is refused.
 - It runs in two steps. The confirmation applies the pairs of the analysis that a new comparison still finds.
 - The entry of the organized folder is kept. The merge is the existing `mergeEntries()`, which now also keeps the older date of addition and keeps every user's page inside the kept entry's page count.
 - The database is backed up first ([ADR 0024](./0024-database-backups.md)); without a copy, nothing is merged.
 - Books are merged in transactions of at most 100 books or 200 ms, with the event loop given back in between, under the library run lock.
-- A folder left with no entry stops being watched by every user. No file is touched.
+- As soon as a book is merged, the old folder and those inside it stop being watched by every user, and each user who watched one keeps seeing the books left in it, as books they added (`user_books.added`). Both happen in the transaction of the first merges. Without this, one unmatched book would keep the folder watched and a resynchronization would add the merged files again, which the "always" organization would then duplicate.
+- No file is touched.
 - The database is then compacted with `VACUUM` on the main thread.
 
 ## Consequences
@@ -23,7 +24,9 @@ A library copied from a local folder to a network share, which then became the o
 - A merge can't be undone other than by restoring the backup, which also undoes what was done since. The copy rotates with the other backups (`backupKeep`).
 - A stop or a failure leaves some books merged and the others as they were, each batch being complete.
 - `VACUUM` blocks the main process while it rewrites the database, a matter of seconds for a library of this size. In a worker thread, the writes of the main process would instead wait for its lock and could fail after the busy timeout.
-- A watched folder that contains the old one would add its files again; the report says so.
+- A watched folder that contains the old one would add the merged books again at the next resynchronization; the report says so.
+- The books left unmatched are no longer walked: new files added to the old folder are not found, and those books stay visible to their former watchers until removed.
+- A write made on an old entry while the run goes on (a page read, a rating) after that entry was merged is lost.
 - A list that already held both entries keeps the place of the organized one.
 
 ## Alternatives considered

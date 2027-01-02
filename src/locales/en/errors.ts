@@ -57,6 +57,8 @@ export default {
     mergeRunning: 'A merge of a copied folder is already running.',
     mergeExpired: 'This analysis is no longer valid: analyze the folder again.',
     mergeNoBackup: 'Nothing was merged, since the database could not be backed up first. {{message}}',
+    mergeFailedUnwatched_one: 'The merge stopped after {{count}} book: {{message}} No user watches the old folder any more: analyze it again to merge the rest.',
+    mergeFailedUnwatched_other: 'The merge stopped after {{count}} books: {{message}} No user watches the old folder any more: analyze it again to merge the rest.',
     mergeFailed_one: 'The merge stopped after {{count}} book: {{message}}',
     mergeFailed_other: 'The merge stopped after {{count}} books: {{message}}',
     organizeRunning: 'Another operation on the library files (adding, resynchronization or organization) is already running.',

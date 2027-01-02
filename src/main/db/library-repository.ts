@@ -429,10 +429,16 @@ export class LibraryRepository {
   /**
    * Merges (see `mergeEntries()`) the pairs of `pairs` from index `from`, in one transaction: the first one
    * always, then the next while `more()` says so. A pair whose `keepId` or `dropId` is no longer in the
-   * library is skipped. Returns the index of the first pair left and the pairs merged; a failure rolls the
-   * whole batch back and is thrown.
+   * library is skipped. `onMerged` runs after the merges, in the same transaction, when the batch merged
+   * something. Returns the index of the first pair left and the pairs merged; a failure rolls the whole
+   * batch back and is thrown.
    */
-  mergeBatch(pairs: readonly MergePair[], from: number, more: () => boolean): { next: number; merged: MergePair[] } {
+  mergeBatch(
+    pairs: readonly MergePair[],
+    from: number,
+    more: () => boolean,
+    onMerged?: () => void,
+  ): { next: number; merged: MergePair[] } {
     return withTransaction(this.db, () => {
       const merged: MergePair[] = [];
       let next = from;
@@ -442,6 +448,7 @@ export class LibraryRepository {
         this.mergeEntries(pair.keepId, pair.dropId);
         merged.push(pair);
       }
+      if (merged.length > 0) onMerged?.();
       return { next, merged };
     });
   }
@@ -449,7 +456,7 @@ export class LibraryRepository {
   /**
    * Folds entry `drop` into entry `keep`, both being the same book. `keep`'s values win; what it lacks
    * comes from `drop` (metadata, credits, a title the user locked), the older date of addition is kept, and
-   * nothing personal is lost: every user's progress (kept inside `keep`'s page count), rating, tags and dates
+   * nothing personal is lost: every user's progress (kept inside `keep`'s page count, when it is known), rating, tags and dates
    * are combined, the reading sessions and places in the lists move. A list holding both keeps `keep`'s place.
    */
   private mergeEntries(keep: string, drop: string): void {
@@ -473,13 +480,13 @@ export class LibraryRepository {
       this.db.prepare('UPDATE credits SET library_id = ? WHERE library_id = ?').run(keep, drop);
     }
     this.mergeUserBooks(keep, drop);
-    // The two entries may not have the same page count.
+    // The two entries may not have the same page count. An unknown one (0) says nothing about the page reached.
     this.db
       .prepare(
-        `UPDATE user_books SET current_page = MIN(current_page, (SELECT MAX(page_count - 1, 0) FROM library WHERE id = ?))
-         WHERE library_id = ?`,
+        `UPDATE user_books SET current_page = MIN(user_books.current_page, l.page_count - 1)
+         FROM library AS l WHERE l.id = user_books.library_id AND l.id = ? AND l.page_count > 0`,
       )
-      .run(keep, keep);
+      .run(keep);
     this.db.prepare('UPDATE OR IGNORE reading_list_items SET library_id = ? WHERE library_id = ?').run(keep, drop);
     this.db.prepare('UPDATE reading_sessions SET library_id = ? WHERE library_id = ?').run(keep, drop);
     this.remove(drop);
