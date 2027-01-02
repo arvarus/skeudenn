@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { Worker } from 'node:worker_threads';
 import started from 'electron-squirrel-startup';
 
-import { applyAppMenu } from './main/app-menu';
+import { applyAppMenu, isDevToolsShortcut } from './main/app-menu';
 import { createBackgroundTasks } from './main/background-tasks';
 import { DecoderClient } from './main/decoder/decoder-client';
 import { spawnDecoderProcess } from './main/decoder/spawn-decoder';
@@ -196,6 +196,14 @@ const createWindow = () => {
 
   if (isDevMode) {
     mainWindow.webContents.openDevTools({ mode: 'detach' });
+    // On macOS the menu has the shortcut; Windows and Linux have no menu to carry it.
+    if (process.platform !== 'darwin') {
+      mainWindow.webContents.on('before-input-event', (event, input) => {
+        if (!isDevToolsShortcut(input)) return;
+        event.preventDefault();
+        mainWindow.webContents.toggleDevTools();
+      });
+    }
   }
 };
 
