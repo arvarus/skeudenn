@@ -149,11 +149,10 @@ describe('createFolderMerger', () => {
 
     const listed = setup().merger.folders();
 
-    expect(listed.status === 'ok' && listed.folders.map((folder) => [folder.path, folder.books])).toEqual([
-      [OLD, 1],
-      [theirs, 1],
-      [unwatched, 1],
-    ]);
+    // In any order: folders added within the same millisecond are listed by path.
+    const books = listed.status === 'ok' ? listed.folders.map((folder) => [folder.path, folder.books]) : [];
+    expect(books).toHaveLength(3);
+    expect(books).toEqual(expect.arrayContaining([[OLD, 1], [theirs, 1], [unwatched, 1]]));
   });
 
   it('offers nothing while the organized library is off', () => {
