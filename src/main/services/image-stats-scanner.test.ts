@@ -1,10 +1,11 @@
 import { DatabaseSync } from 'node:sqlite';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { ImageScanProgress, LibraryEntry } from '../../shared/library';
 import { DatabaseUnavailableError } from '../db/connection';
 import { LibraryRepository } from '../db/library-repository';
 import { migrate } from '../db/schema';
+import { setDebugSink } from '../logging/debug-log';
 import { createImageStatsScanner } from './image-stats-scanner';
 
 function setup(
@@ -29,6 +30,27 @@ function setup(
 }
 
 describe('createImageStatsScanner', () => {
+  afterEach(() => setDebugSink(null));
+
+  it('logs the books it leaves unmeasured, naming their file', async () => {
+    const lines: string[] = [];
+    setDebugSink((level, _source, message) => lines.push(`${level} ${message}`));
+    const { repo, scanner } = setup(
+      async () => null,
+      async (filePath) => filePath === '/cloud.cbz',
+    );
+    repo.register('/cloud.cbz', 'cloud', 10, 10, 1);
+    repo.register('/empty.cbz', 'empty', 10, 10, 1);
+
+    await scanner.kick();
+    await scanner.kick();
+
+    expect(lines.sort()).toEqual([
+      'info page measure skipped the cloud placeholder /cloud.cbz',
+      'warn page measure failed for /empty.cbz: no page size could be read',
+    ]);
+  });
+
   it('does not give up on the books while the database cannot be reached, and never rejects', async () => {
     const { repo, scanner, progress } = setup(async () => ({ width: 10, height: 20 }));
     repo.register('/a.cbz', 'a', 10, 10, 1);

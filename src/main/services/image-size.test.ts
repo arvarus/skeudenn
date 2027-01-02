@@ -2,7 +2,7 @@ import { createCanvas } from '@napi-rs/canvas';
 import { beforeAll, describe, expect, it } from 'vitest';
 
 import { applyLanguage } from '../../shared/i18n';
-import { assertImageWithinLimit, MAX_IMAGE_PIXELS, readImageSize } from './image-size';
+import { assertImageWithinLimit, MAX_IMAGE_PIXELS, readImageSize, readImageSizeFromPrefix } from './image-size';
 
 beforeAll(() => applyLanguage('fr'));
 
@@ -86,6 +86,68 @@ describe('readImageSize', () => {
       0xff, 0xd8, 0xff, 0xe0, 0x00, 0x04, 0x00, 0x00, 0xff, 0xc2, 0x00, 0x0b, 0x08, 0x75, 0x30, 0x4e, 0x20, 0x03,
     ]);
     expect(readImageSize(bytes)).toEqual({ width: 20_000, height: 30_000 });
+  });
+
+  describe('JPEG segments whose lengths are a little wrong', () => {
+    const hex = (text: string) => Buffer.from(text.replace(/\s/g, ''), 'hex');
+    const soi = 'ffd8';
+    /** APP0 declaring 16 bytes, followed by `tail` after its 14 bytes of content. */
+    const app0 = (tail: string) => `ffe00010 4a46494600 0101 01 0060 0060 ${tail}`;
+    const dqt = `ffdb0043 00 ${'01'.repeat(64)}`;
+    const sof = 'ffc0000b 08 0bb8 07d0 01 011100';
+    const size = { width: 2000, height: 3000 };
+    // APP0 one byte too long: its last byte is the 0xFF of the COM marker.
+    const longApp0 = hex(soi + app0('00') + 'fffe000300' + '0a' + dqt + sof);
+    // A stray byte after the COM segment.
+    const strayByte = hex(soi + app0('0000') + 'fffe000300' + '0a' + dqt + sof);
+
+    it.each([
+      ['an APP0 that declares one byte too many', longApp0, 19],
+      ['a stray byte after the COM segment', strayByte, 25],
+    ])('reads the size behind %s', (_name, bytes, odd) => {
+      expect(bytes[odd]).toBe(odd === 19 ? 0xff : 0x0a);
+      expect(readImageSize(bytes)).toEqual(size);
+    });
+
+    it.each([
+      ['long APP0', longApp0],
+      ['stray byte', strayByte],
+    ])('asks for more of every truncated prefix (%s)', (_name, bytes) => {
+      for (let length = 2; length < bytes.length - 4; length += 1) {
+        expect(readImageSizeFromPrefix(bytes.subarray(0, length), false)).toBeUndefined();
+        expect(readImageSizeFromPrefix(bytes.subarray(0, length), true)).toBeNull();
+      }
+      expect(readImageSizeFromPrefix(bytes, false)).toEqual(size);
+    });
+
+    it('skips garbage, stuffed and fill bytes up to the next marker', () => {
+      expect(readImageSize(hex(soi + '1234 ff00 56 ffff' + sof))).toEqual(size);
+    });
+
+    it.each([
+      ['the start of scan', 'ffda0002'],
+      ['the end of image', 'ffd9'],
+      ['a second start of image', 'ffd8'],
+    ])('takes no size after %s', (_name, marker) => {
+      expect(readImageSize(hex(soi + marker + sof))).toBeNull();
+      expect(readImageSize(hex(soi + '00' + marker + '00' + sof))).toBeNull();
+    });
+
+    it.each([
+      ['no marker at all', 0x00, 0x00],
+      ['only fill bytes', 0xff, 0xff],
+      ['stuffed bytes', 0xff, 0x00],
+      ['empty segments', 0xff, 0xe0],
+      ['standalone markers', 0xff, 0x01],
+    ])('goes through a large hostile buffer once: %s', (_name, first, second) => {
+      const bytes = Buffer.alloc(8 * 1024 * 1024);
+      for (let at = 0; at + 1 < bytes.length; at += 2) {
+        bytes[at] = first;
+        bytes[at + 1] = second;
+      }
+      bytes.writeUInt16BE(0xffd8, 0);
+      expect(readImageSize(bytes)).toBeNull();
+    });
   });
 
   it('returns null for unknown or truncated data', () => {

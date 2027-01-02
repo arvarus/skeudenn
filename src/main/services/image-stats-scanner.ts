@@ -84,6 +84,7 @@ export function createImageStatsScanner(repo: LibraryRepository, options: ImageS
         for (const entry of queue) {
           try {
             if (await isOnlineOnly(entry.path)) {
+              logDebug('info', 'main', `page measure skipped the cloud placeholder ${entry.path}`);
               gaveUp.add(entry.id);
               processed += 1;
               report({ running: true, processed, total });
@@ -94,7 +95,10 @@ export function createImageStatsScanner(repo: LibraryRepository, options: ImageS
             if (saved) {
               updated.push(saved);
               await onMeasured?.(saved).catch(() => undefined);
-            } else if (!average) gaveUp.add(entry.id);
+            } else if (!average) {
+              logFileFailure('page measure', entry.path, 'no page size could be read');
+              gaveUp.add(entry.id);
+            }
           } catch (error) {
             logFileFailure('page measure', entry.path, error);
             // Not the book's fault: the run ends here, and this book is measured by a later one.
