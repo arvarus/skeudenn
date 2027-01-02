@@ -7,7 +7,9 @@ import refresh from 'eslint-plugin-react-refresh';
 import { createTypeScriptImportResolver } from 'eslint-import-resolver-typescript';
 
 export default config(
-  { ignores: ['.vite/', 'out/', 'dist/', 'src/routeTree.gen.ts', 'docs/.vitepress/cache/', 'docs/.vitepress/dist/', 'docs/reference/'] },
+  // `.claude/worktrees/` holds agents' git worktrees, full copies of the project. The patterns are
+  // relative to this file, so a worktree still lints its own files.
+  { ignores: ['.vite/', 'out/', 'dist/', '.claude/worktrees/', 'src/routeTree.gen.ts', 'docs/.vitepress/cache/', 'docs/.vitepress/dist/', 'docs/reference/'] },
   js.configs.recommended,
   ...tsConfigs.recommended,
   importX.recommended,

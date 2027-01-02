@@ -30,6 +30,8 @@ Every text file uses LF. `.editorconfig` tells editors so, and `.gitattributes` 
 | `npm run docs:build` | All of the above, then builds the static site with VitePress into `docs/.vitepress/dist` (fails on a dead link). |
 | `npm run docs:dev` | Generates the references, then serves the docs site locally with hot reload. |
 
+`npm run lint` and `npm test` only check the checkout they are run in: the git worktrees that agents create inside it (`.claude/worktrees/**`) are left out, and each one checks its own files when the commands are run from it.
+
 Run a single test file or a single test by name with Vitest directly:
 
 ```sh
