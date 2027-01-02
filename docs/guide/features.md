@@ -105,7 +105,9 @@ A toast at the bottom right announces an achievement as it is earned (several ea
 
 ## Application menu
 
-The menu bar only holds entries that work: Fichier (Quitter; Fermer on macOS), Édition (undo, redo, cut, copy, paste, select all), Affichage (full screen, the same as `F11`) and Fenêtre (minimize, close). Reload, zoom and the help links of Electron's default menu are gone. The developer tools entry only appears in development mode (`npm run dev`). The labels follow the interface language and change with it.
+Windows and Linux have no menu bar, and `Alt` doesn't bring one up. The usual editing shortcuts still work in text fields (undo, redo, cut, copy, paste, select all), and the window closes with its close button or `Alt+F4`. `F11` toggles fullscreen in the reader only, and `Ctrl+Q`, `Ctrl+W` and `Ctrl+M` do nothing.
+
+macOS keeps its menu, in the system's menu bar: the application menu, Fichier (Fermer), Édition (undo, redo, cut, copy, paste, select all), Affichage (full screen) and Fenêtre (minimize, close). Reload, zoom and the help links of Electron's default menu are gone. The developer tools entry only appears in development mode (`npm run dev`). The labels follow the interface language and change with it.
 
 ## Statistics
 
